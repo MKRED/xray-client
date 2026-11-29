@@ -12,7 +12,7 @@ permissions:
 
 env:
   # Версия Xray-core для Android (релизы 2dust/AndroidLibXrayLite)
-  LIBXRAY_TAG: v26.10.31
+  LIBXRAY_TAG: v26.11.9
 
 jobs:
   build:
