@@ -1,8 +1,14 @@
 package com.mkred.xrayclient.ui
 
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.material.ripple.RippleAlpha
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.LocalRippleConfiguration
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RippleConfiguration
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
@@ -28,6 +34,16 @@ object C {
     val Blue = Color(0xFF6EA8FE)
 }
 
+/**
+ * Подсветка фокуса у стандартных кнопок, переключателей и вкладок Material:
+ * по умолчанию она почти не видна (10%), с пульта ТВ так не понять, где курсор.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+private val TvRipple = RippleConfiguration(
+    rippleAlpha = RippleAlpha(draggedAlpha = 0.16f, focusedAlpha = 0.30f, hoveredAlpha = 0.08f, pressedAlpha = 0.16f),
+)
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AppTheme(content: @Composable () -> Unit) {
     MaterialTheme(
@@ -46,8 +62,13 @@ fun AppTheme(content: @Composable () -> Unit) {
             surfaceContainerHigh = Color(0xFF1D2128),
             error = C.Error,
         ),
-        content = content,
-    )
+    ) {
+        CompositionLocalProvider(
+            LocalIndication provides FocusIndication,
+            LocalRippleConfiguration provides TvRipple,
+            content = content,
+        )
+    }
 }
 
 fun delayColor(ms: Long?): Color = when {

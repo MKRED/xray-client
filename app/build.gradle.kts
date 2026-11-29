@@ -24,8 +24,10 @@ android {
         buildConfigField("String", "UPDATE_REPO", "\"$updateRepo\"")
 
         ndk {
-            // Только 64-битный ARM — так APK заметно меньше.
-            abiFilters += listOf("arm64-v8a")
+            // 64-битный ARM для телефонов и 32-битный — для Android TV:
+            // на многих телевизорах и приставках система 32-битная даже на 64-битном процессоре,
+            // и без armeabi-v7a APK там не устанавливается.
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
         }
     }
 

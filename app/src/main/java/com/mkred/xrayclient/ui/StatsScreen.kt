@@ -71,7 +71,7 @@ fun StatsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
         }
 
         // ---- скорость ----
-        Panel {
+        Panel(Modifier.tvFocusable()) {
             CardHeader("Скорость сейчас", if (connected) "последние 60 с" else "VPN выключен")
             val last = speed.lastOrNull()
             Row {
@@ -88,7 +88,7 @@ fun StatsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
         }
 
         // ---- трафик ----
-        Panel {
+        Panel(Modifier.tvFocusable()) {
             CardHeader("Трафик через VPN", null)
             val today = Stats.day()
             val month = today.take(7)
@@ -124,7 +124,7 @@ fun StatsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
         }
 
         // ---- топ серверов по времени подключения ----
-        Panel {
+        Panel(Modifier.tvFocusable()) {
             val periodLabel = if (periodHours == 24) "24 ч" else "7 дней"
             CardHeader("Топ серверов за $periodLabel", "время · трафик")
             val since = System.currentTimeMillis() - periodHours * 3_600_000L
@@ -166,7 +166,7 @@ fun StatsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
         }
 
         // ---- пинг текущего сервера ----
-        Panel {
+        Panel(Modifier.tvFocusable()) {
             val current = AppStore.profile(vpn.profileId)
             CardHeader(
                 "Пинг" + (current?.let { " · ${it.name}" } ?: ""),
@@ -196,7 +196,7 @@ fun StatsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
         }
 
         // ---- серверы ----
-        Panel {
+        Panel(Modifier.tvFocusable()) {
             CardHeader("Серверы за ${if (periodHours == 24) "24 ч" else "7 дней"}", "доступность · средний пинг")
             val since = System.currentTimeMillis() - periodHours * 3_600_000L
             val names = profiles.associate { it.id to it.name }
@@ -239,7 +239,7 @@ fun StatsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
         }
 
         // ---- переключения ----
-        Panel {
+        Panel(Modifier.tvFocusable()) {
             CardHeader("Переключения", if (switches.isNotEmpty()) "всего ${switches.size}" else null)
             if (switches.isEmpty()) Text("Пока не было.", fontSize = 13.sp, color = C.Muted)
             (if (showAllSwitches) switches else switches.take(5)).forEach { e ->

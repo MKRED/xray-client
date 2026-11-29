@@ -51,7 +51,8 @@ fun LogViewer(vm: MainViewModel, onClose: () -> Unit) {
             }
             LazyColumn(
                 state = list,
-                modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp),
+                // Строки лога не кнопки — с пульта прокручиваем стрелками
+                modifier = Modifier.fillMaxSize().dpadScroll(list).padding(horizontal = 12.dp),
             ) {
                 items(lines) { line ->
                     Text(
