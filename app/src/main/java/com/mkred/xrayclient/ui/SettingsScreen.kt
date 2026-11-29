@@ -28,6 +28,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
@@ -140,6 +141,8 @@ fun SettingsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
                         androidx.compose.material3.Switch(
                             checked = data.blockQuic,
                             onCheckedChange = { vm.setBlockQuic(it) },
+                            // Строка делает то же самое — с пульта одна остановка вместо двух
+                            modifier = Modifier.focusProperties { canFocus = false },
                             colors = androidx.compose.material3.SwitchDefaults.colors(checkedTrackColor = C.Accent, checkedThumbColor = C.Bg),
                         )
                     },
@@ -148,7 +151,11 @@ fun SettingsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
                 SettingsRow(
                     Icons.Shield, IconTone.BLUE, "Постоянная VPN", "Системные настройки Android",
                     trailing = { Icon(Icons.External, contentDescription = null, tint = Color(0xFF6B7280), modifier = Modifier.size(18.dp)) },
-                ) { context.startActivity(Intent(Settings.ACTION_VPN_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                ) {
+                    // На части ТВ этого экрана нет
+                    runCatching { context.startActivity(Intent(Settings.ACTION_VPN_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                        .onFailure { vm.message.value = "На этом устройстве нет настроек VPN" }
+                }
             }
 
             GroupLabel("СИСТЕМА")
@@ -571,7 +578,11 @@ fun SettingsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(
-                    onClick = { saveLog.launch("xray-client-log.txt") },
+                    onClick = {
+                        // На ТВ может не быть системного окна выбора файла
+                        runCatching { saveLog.launch("xray-client-log.txt") }
+                            .onFailure { vm.message.value = "На этом устройстве нельзя выбрать файл для сохранения" }
+                    },
                     modifier = Modifier.weight(1f),
                 ) { Text("В файл", color = C.Text) }
                 OutlinedButton(onClick = { vm.clearLog() }, modifier = Modifier.weight(1f)) { Text("Очистить", color = C.Muted) }
@@ -590,10 +601,13 @@ fun SettingsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
                 modifier = Modifier
                     .clip(RoundedCornerShape(8.dp))
                     .clickable(role = Role.Button) {
-                        context.startActivity(
-                            Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://github.com/${BuildConfig.UPDATE_REPO}"))
-                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                        )
+                        // На ТВ браузера может не быть
+                        runCatching {
+                            context.startActivity(
+                                Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://github.com/${BuildConfig.UPDATE_REPO}"))
+                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                            )
+                        }
                     }
                     .padding(vertical = 8.dp),
             )

@@ -4,6 +4,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -35,6 +37,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -64,6 +68,16 @@ fun HomeScreen(vm: MainViewModel, onToggle: () -> Unit, onOpenServers: () -> Uni
     // Текущий сервер: при подключении — активный, иначе — что будет выбрано в ручном режиме
     val shown = AppStore.profile(vpn.profileId)
         ?: AppStore.usableProfile(data.selectedId).takeIf { data.mode == SelectionMode.MANUAL }
+
+    // На ТВ при запуске курсор сразу на кнопке подключения — одно нажатие «ОК» на пульте
+    val tv = rememberIsTv()
+    val powerFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        if (tv && !initialFocusDone) {
+            initialFocusDone = true
+            runCatching { powerFocus.requestFocus() }
+        }
+    }
 
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(on) {
@@ -120,7 +134,7 @@ fun HomeScreen(vm: MainViewModel, onToggle: () -> Unit, onOpenServers: () -> Uni
             )
         }
 
-        PowerButton(on = on, connecting = connecting, onClick = onToggle)
+        PowerButton(on = on, connecting = connecting, onClick = onToggle, modifier = Modifier.focusRequester(powerFocus))
 
         Row(
             Modifier.clip(RoundedCornerShape(50)).background(C.AccentBg).padding(horizontal = 14.dp, vertical = 8.dp),
@@ -161,15 +175,18 @@ fun HomeScreen(vm: MainViewModel, onToggle: () -> Unit, onOpenServers: () -> Uni
     }
 }
 
+/** Фокус на кнопку подключения ставится только при первом открытии, а не при каждом возврате на вкладку. */
+private var initialFocusDone = false
+
 @Composable
-private fun PowerButton(on: Boolean, connecting: Boolean, onClick: () -> Unit) {
+private fun PowerButton(on: Boolean, connecting: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val ring = when {
         on -> C.Accent
         connecting -> C.Warn
         else -> Color(0xFF3A3F4A)
     }
     Box(
-        Modifier
+        modifier
             .padding(top = 8.dp)
             .size(196.dp)
             .clip(CircleShape)
@@ -219,11 +236,16 @@ fun Panel(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> 
 
 @Composable
 fun PrimaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
+    // Зелёная кнопка: подсветка фокуса на ней почти не видна, поэтому белая рамка
+    val source = remember { MutableInteractionSource() }
+    val focused by source.collectIsFocusedAsState()
     Button(
         onClick = onClick,
         enabled = enabled,
         modifier = modifier.height(48.dp),
         shape = RoundedCornerShape(14.dp),
+        interactionSource = source,
+        border = if (focused) BorderStroke(3.dp, Color.White) else null,
         colors = ButtonDefaults.buttonColors(containerColor = C.Accent, contentColor = C.Bg),
     ) { Text(text, fontWeight = FontWeight.SemiBold) }
 }

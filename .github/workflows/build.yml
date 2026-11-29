@@ -3,6 +3,8 @@ name: Build APK
 on:
   push:
     branches: [main]
+  # Проверочная сборка для PR — без публикации релиза
+  pull_request:
   workflow_dispatch:
 
 permissions:
@@ -76,6 +78,7 @@ jobs:
           path: xray-client.apk
 
       - name: Publish GitHub release
+        if: github.event_name != 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

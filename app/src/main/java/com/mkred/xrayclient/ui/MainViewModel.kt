@@ -296,7 +296,9 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
             .putExtra(Intent.EXTRA_STREAM, uri)
             .putExtra(Intent.EXTRA_SUBJECT, file.name)
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        app.startActivity(Intent.createChooser(send, "Отправить лог").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        // На некоторых ТВ нет окна «Поделиться»
+        runCatching { app.startActivity(Intent.createChooser(send, "Отправить лог").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            .onFailure { message.value = "Нет приложения, чтобы отправить лог — сохраните его в файл" }
     }
 
     /** Сохранить лог в файл, выбранный пользователем (Загрузки и т.п.). */

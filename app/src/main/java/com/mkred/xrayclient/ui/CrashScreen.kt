@@ -50,7 +50,8 @@ fun CrashScreen(text: String, onResetStats: () -> Unit, onContinue: () -> Unit) 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             PrimaryButton("Отправить", onClick = {
                 val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, clean)
-                context.startActivity(Intent.createChooser(send, "Отправить ошибку"))
+                // На некоторых ТВ нет окна «Поделиться» — тогда остаётся «Скопировать»
+                runCatching { context.startActivity(Intent.createChooser(send, "Отправить ошибку")) }
             }, modifier = Modifier.weight(1f))
             OutlinedButton(
                 onClick = {
@@ -61,9 +62,11 @@ fun CrashScreen(text: String, onResetStats: () -> Unit, onContinue: () -> Unit) 
                 shape = RoundedCornerShape(14.dp),
             ) { Text("Скопировать", color = C.Text) }
         }
+        val vScroll = rememberScrollState()
+        val hScroll = rememberScrollState()
         Column(
-            Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(C.Surface)
-                .verticalScroll(rememberScrollState()).horizontalScroll(rememberScrollState()).padding(12.dp),
+            Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(14.dp)).dpadScroll(vScroll, hScroll).background(C.Surface)
+                .verticalScroll(vScroll).horizontalScroll(hScroll).padding(12.dp),
         ) {
             Text(clean, fontFamily = FontFamily.Monospace, fontSize = 10.sp, color = C.Text, softWrap = false)
         }

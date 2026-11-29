@@ -39,6 +39,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
@@ -274,7 +275,8 @@ private fun AddBlockDialog(onPick: (BlockType) -> Unit, onClose: () -> Unit) {
         Triple(BlockType.MANUAL_SERVERS, "Добавленные вручную по ссылке, без подписки", Icons.Plus),
     )
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Box(Modifier.fillMaxSize().clickable(onClick = onClose), contentAlignment = Alignment.BottomCenter) {
+        // Затемнение закрывает диалог по тапу, но с пульта на него не попасть — иначе «ОК» случайно закроет окно
+        Box(Modifier.fillMaxSize().focusProperties { canFocus = false }.clickable(onClick = onClose), contentAlignment = Alignment.BottomCenter) {
             Column(
                 Modifier
                     .fillMaxWidth()
