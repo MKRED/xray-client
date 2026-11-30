@@ -16,7 +16,16 @@ import com.mkred.xrayclient.log.AppLog
 import com.mkred.xrayclient.service.VpnStateHolder
 import com.mkred.xrayclient.service.XrayVpnService
 import com.mkred.xrayclient.update.Updater
+import com.mkred.xrayclient.core.Blocks
+import com.mkred.xrayclient.core.NetworkState
+import com.mkred.xrayclient.core.Quality
+import com.mkred.xrayclient.data.Metric
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -142,9 +151,52 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         XrayVpnService.reselect(app)
     }
 
+    /**
+     * Сервер, на который служба переключится после перестановки блоков, пока она этого не сделала.
+     * Экран сразу показывает новый активный блок, а не меняется в два шага: сначала порядок,
+     * а через секунду, когда служба перезапустит ядро, — ещё и активный блок с высотой карточек.
+     */
+    val predictedServer = MutableStateFlow<String?>(null)
+    private var predictJob: Job? = null
+
+    init {
+        // Служба переключилась (на прогноз или на что-то своё) — дальше верим ей
+        viewModelScope.launch { vpn.map { it.profileId }.distinctUntilChanged().drop(1).collect { predictedServer.value = null } }
+    }
+
     fun moveBlock(id: String, delta: Int) {
         AppStore.moveBlock(id, delta)
+        val cur = vpn.value.profileId
+        val next = predictAfterReorder(cur)
+        predictJob?.cancel()
+        predictedServer.value = next?.takeIf { it != cur }
+        if (predictedServer.value != null) {
+            predictJob = viewModelScope.launch { delay(PREDICT_TTL_MS); predictedServer.value = null }
+        }
         XrayVpnService.reselect(app)
+    }
+
+    /** То же правило, что у службы при перестановке: первый блок с рабочим сервером, в нём — текущий или лучший. */
+    private fun predictAfterReorder(cur: String?): String? {
+        val d = data.value
+        if (cur == null || d.mode != SelectionMode.PRIORITY) return null
+        val mobile = NetworkState.isMobile()
+        val dl = delays.value
+        for (b in Blocks.withAny(d)) {
+            if (Blocks.skipReason(b, mobile) != null) continue
+            val cands = Blocks.candidates(b, d, usable.value)
+            if (cands.isEmpty()) continue
+            val working = cands.filter { Blocks.passes(b, dl[it.id]) }
+            if (working.isEmpty()) {
+                // Есть непроверенные — служба сначала их проверит, угадывать не будем
+                if (cands.any { dl[it.id] == null }) return null
+                continue
+            }
+            if (working.any { it.id == cur }) return cur
+            return if (d.metric == Metric.QUALITY) working.maxByOrNull { Quality.of(it, dl).score }?.id
+            else working.minByOrNull { dl.getValue(it.id) }?.id
+        }
+        return null
     }
 
     fun setInterval(sec: Int) = AppStore.update { it.copy(checkIntervalSec = sec) }
@@ -336,3 +388,6 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         if (data.value.bypassRu && com.mkred.xrayclient.core.GeoRules.isStale()) updateGeo(silent = true)
     }
 }
+
+/** Сколько держим прогноз, если служба так и не переключилась (проверка серверов может занять время). */
+private const val PREDICT_TTL_MS = 15_000L
