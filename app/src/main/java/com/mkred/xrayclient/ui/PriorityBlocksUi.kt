@@ -1,5 +1,9 @@
 package com.mkred.xrayclient.ui
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -17,6 +21,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -33,6 +38,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -41,6 +47,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.zIndex
+import kotlinx.coroutines.delay
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -77,15 +91,29 @@ fun PriorityBlocksList(vm: MainViewModel, modifier: Modifier) {
     val vpn by vm.vpn.collectAsStateWithLifecycle()
     var editing by remember { mutableStateOf<Pair<PriorityBlock, Boolean>?>(null) }
     var adding by remember { mutableStateOf(false) }
+    val predicted by vm.predictedServer.collectAsStateWithLifecycle()
     val mobile = remember(data) { NetworkState.isMobile() }
+    val listState = rememberLazyListState()
+    // Последний перемещённый блок и номер нажатия: подсветка перезапускается на каждом нажатии
+    var moved by remember { mutableStateOf<Pair<String, Int>?>(null) }
 
+    // После перестановки сразу показываем сервер, который выберет служба (см. MainViewModel.predictedServer)
+    val curId = if (vpn.profileId != null) predicted ?: vpn.profileId else null
     val blocks = Blocks.withAny(data)
     val activeIdx = blocks.indexOfFirst { b ->
-        vpn.profileId != null && Blocks.skipReason(b, mobile) == null &&
-            Blocks.candidates(b, data, usable).any { it.id == vpn.profileId }
+        curId != null && Blocks.skipReason(b, mobile) == null &&
+            Blocks.candidates(b, data, usable).any { it.id == curId }
     }
 
-    LazyColumn(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    fun move(id: String, delta: Int) {
+        // Список держится за позицию, а не за первый видимый блок — иначе при сдвиге верхнего блока вниз
+        // LazyColumn прокрутился бы следом за ним
+        listState.requestScrollToItem(listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset)
+        moved = id to ((moved?.second ?: 0) + 1)
+        vm.moveBlock(id, delta)
+    }
+
+    LazyColumn(modifier, state = listState, verticalArrangement = Arrangement.spacedBy(10.dp)) {
         itemsIndexed(blocks, key = { _, b -> b.id }) { i, b ->
             val cands = Blocks.candidates(b, data, usable)
             val working = cands.filter { Blocks.passes(b, delays[it.id]) }.let { w ->
@@ -100,7 +128,12 @@ fun PriorityBlocksList(vm: MainViewModel, modifier: Modifier) {
                 cands.all { delays[it.id] != null } -> BlockStatus.NO_WORKING
                 else -> BlockStatus.NOT_TESTED
             }
+            val flash = moved?.takeIf { it.first == b.id }?.second ?: 0
             BlockCard(
+                modifier = Modifier
+                    .zIndex(if (flash > 0) 1f else 0f)
+                    .animateItem(fadeInSpec = null, fadeOutSpec = null, placementSpec = slideSpec),
+                flash = flash,
                 index = i,
                 block = b,
                 title = Blocks.title(b, data, all),
@@ -108,29 +141,30 @@ fun PriorityBlocksList(vm: MainViewModel, modifier: Modifier) {
                 cands = cands,
                 working = working,
                 delays = delays,
-                activeId = vpn.profileId,
+                activeId = curId,
                 canUp = !Blocks.isAny(b) && i > 0,
                 canDown = !Blocks.isAny(b) && i < data.blocks.lastIndex,
-                onUp = { vm.moveBlock(b.id, -1) },
-                onDown = { vm.moveBlock(b.id, 1) },
+                onUp = { move(b.id, -1) },
+                onDown = { move(b.id, 1) },
                 onClick = if (Blocks.isAny(b)) null else ({ editing = b to false }),
             )
         }
-        item {
+        item(key = "add") {
             OutlinedButton(
                 onClick = { adding = true },
-                modifier = Modifier.fillMaxWidth().height(52.dp),
+                modifier = Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null, placementSpec = slideSpec).fillMaxWidth().height(52.dp),
                 shape = RoundedCornerShape(16.dp),
             ) {
                 Icon(Icons.Plus, contentDescription = null, modifier = Modifier.size(18.dp))
                 Text("  Добавить блок", color = C.Text)
             }
         }
-        item {
+        item(key = "hint") {
             Text(
-                "Нажмите на блок, чтобы изменить или удалить его. «Любой рабочий» всегда последний. " +
+                modifier = Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null, placementSpec = slideSpec).padding(bottom = 12.dp),
+                text = "Нажмите на блок, чтобы изменить или удалить его. «Любой рабочий» всегда последний. " +
                     "На блок выше возвращаемся после 2 успешных проверок подряд.",
-                fontSize = 12.sp, color = C.Muted, modifier = Modifier.padding(bottom = 12.dp),
+                fontSize = 12.sp, color = C.Muted,
             )
         }
     }
@@ -150,8 +184,13 @@ fun PriorityBlocksList(vm: MainViewModel, modifier: Modifier) {
     }
 }
 
+/** Перестановка блоков: 0,22 с, быстрый старт и мягкая остановка — как в окне на Windows. */
+private val slideSpec = tween<IntOffset>(220, easing = CubicBezierEasing(0.2f, 0f, 0f, 1f))
+
 @Composable
 private fun BlockCard(
+    modifier: Modifier,
+    flash: Int,
     index: Int,
     block: PriorityBlock,
     title: String,
@@ -168,9 +207,32 @@ private fun BlockCard(
 ) {
     val active = status == BlockStatus.ACTIVE
     val shape = RoundedCornerShape(16.dp)
+    // Зелёная рамка у перемещённого блока: держится, пока блок едет, потом за секунду гаснет
+    val glow = remember { Animatable(0f) }
+    LaunchedEffect(flash) {
+        if (flash > 0) {
+            glow.snapTo(1f)
+            delay(400)
+            glow.animateTo(0f, tween(800, easing = LinearOutSlowInEasing))
+        } else glow.animateTo(0f, tween(200))
+    }
     Column(
-        Modifier
+        modifier
             .fillMaxWidth()
+            .drawWithContent {
+                drawContent()
+                val a = glow.value
+                if (a > 0f) {
+                    val w = 2.dp.toPx()
+                    drawRoundRect(
+                        color = C.Accent.copy(alpha = a),
+                        topLeft = Offset(w / 2, w / 2),
+                        size = Size(size.width - w, size.height - w),
+                        cornerRadius = CornerRadius(16.dp.toPx() - w / 2),
+                        style = Stroke(w),
+                    )
+                }
+            }
             .clip(shape)
             .background(if (active) C.AccentBg else C.Surface)
             .border(BorderStroke(1.dp, if (active) C.AccentBorder else C.Border), shape)
