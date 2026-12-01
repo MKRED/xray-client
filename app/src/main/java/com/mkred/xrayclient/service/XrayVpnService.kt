@@ -279,25 +279,36 @@ class XrayVpnService : VpnService() {
         runCatching { old?.close() }
     }
 
+    /**
+     * Запуск ядра со всеми рабочими серверами сразу; новые соединения идут на [p].
+     * Дальше сервер меняется через [switchTo] без перезапуска.
+     */
     private fun startCore(p: Profile): Boolean {
         val fd = tun?.fd ?: return false
         val c = controller ?: return false
         return try {
-            AppLog.i(TAG, "Запуск ядра: «${p.name}» ${p.protocol} ${p.address}:${p.port} ${p.network}/${p.security}")
-            synchronized(coreLock) { c.start(XrayConfig.forVpn(p, AppStore.data.value.logLevel, localPort, AppStore.data.value.bypassRu, AppStore.data.value.blockQuic), fd) }
+            val d = AppStore.data.value
+            val servers = AppStore.usable.value + p
+            AppLog.i(TAG, "Запуск ядра: «${p.name}» ${p.protocol} ${p.address}:${p.port} ${p.network}/${p.security}, серверов в ядре: ${servers.size}")
+            synchronized(coreLock) {
+                fun start(list: List<Profile>) = c.start(XrayConfig.forVpn(list, d.logLevel, localPort, d.bypassRu, d.blockQuic), fd)
+                try {
+                    start(servers)
+                } catch (e: Exception) {
+                    // Один сервер с параметрами, которые ядро не принимает, не должен мешать подключиться
+                    AppLog.w(TAG, "Ядро не приняло список серверов (${e.message}), запуск только с «${p.name}»")
+                    start(listOf(p))
+                }
+                try {
+                    c.use(XrayConfig.BALANCER, XrayConfig.serverTag(p))
+                } catch (e: Exception) {
+                    runCatching { c.stop() }
+                    throw e
+                }
+            }
             Net.proxyPort = localPort
             AppLog.i(TAG, "Ядро запущено")
-            current = p
-            VpnStateHolder.set {
-                it.copy(
-                    status = VpnStatus.CONNECTED,
-                    profileId = p.id,
-                    profileName = p.name,
-                    connectedAt = if (it.connectedAt == 0L) System.currentTimeMillis() else it.connectedAt,
-                    message = null,
-                )
-            }
-            updateNotification()
+            markConnected(p)
             true
         } catch (e: Exception) {
             AppLog.e(TAG, "Ядро не запустилось: ${e.message}", e)
@@ -306,12 +317,47 @@ class XrayVpnService : VpnService() {
         }
     }
 
-    /** Переключение на другой сервер без пересоздания VPN-интерфейса. */
+    private fun markConnected(p: Profile) {
+        current = p
+        VpnStateHolder.set {
+            it.copy(
+                status = VpnStatus.CONNECTED,
+                profileId = p.id,
+                profileName = p.name,
+                connectedAt = if (it.connectedAt == 0L) System.currentTimeMillis() else it.connectedAt,
+                message = null,
+            )
+        }
+        updateNotification()
+    }
+
+    /**
+     * Переключение на другой сервер: новые соединения идут на [p], открытые
+     * остаются на прежнем сервере. Ядро перезапускается, только если его нет
+     * или переключиться на ходу не удалось.
+     */
     private fun switchTo(p: Profile, kind: SwitchKind, reason: String) {
         AppLog.i(TAG, "Переключение: «${current?.name}» → «${p.name}» ($reason)")
         Stats.recordSwitch(SwitchEvent(System.currentTimeMillis(), current?.name, p.name, kind, reason))
+        if (switchLive(p)) {
+            AppLog.i(TAG, "Переключено без перезапуска ядра, открытые соединения сохранены")
+            markConnected(p)
+            return
+        }
         stopCore()
         if (!startCore(p)) VpnStateHolder.set { it.copy(message = "Не удалось переключиться на ${p.name}") }
+    }
+
+    private fun switchLive(p: Profile): Boolean = synchronized(coreLock) {
+        val c = controller ?: return false
+        if (!c.isRunning) return false
+        runCatching {
+            val tag = XrayConfig.serverTag(p)
+            // Сервер, появившийся после запуска ядра (обновилась подписка), добавляется на ходу
+            if (!c.hasOutbound(tag)) c.addOutbound(XrayConfig.serverOutbound(p))
+            c.use(XrayConfig.BALANCER, tag)
+        }.onFailure { AppLog.w(TAG, "Переключение на ходу не удалось, перезапуск ядра: ${it.message}") }
+            .isSuccess
     }
 
     private fun stopCore() = synchronized(coreLock) {
@@ -369,7 +415,8 @@ class XrayVpnService : VpnService() {
         var up = 0L
         runCatching { c.queryTraffic() }.getOrDefault("").split(';').forEach { entry ->
             val parts = entry.split(',')
-            if (parts.size != 3 || parts[0] != "proxy") return@forEach
+            // Серверы — исходящие с тегами s-…; direct и block не считаем
+            if (parts.size != 3 || !parts[0].startsWith("s-")) return@forEach
             val v = parts[2].toLongOrNull() ?: return@forEach
             if (parts[1] == "downlink") down += v else if (parts[1] == "uplink") up += v
         }
