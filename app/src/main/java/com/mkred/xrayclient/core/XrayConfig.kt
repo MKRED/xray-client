@@ -36,7 +36,14 @@ object XrayConfig {
      * @param localPort порт локального HTTP-прокси для запросов самого приложения
      *                  (обновления, подписки): приложение исключено из туннеля.
      */
-    fun forVpn(servers: List<Profile>, logLevel: String = "info", localPort: Int? = null, bypassRu: Boolean = false, blockQuic: Boolean = false): String = JSONObject().apply {
+    fun forVpn(
+        servers: List<Profile>,
+        logLevel: String = "info",
+        localPort: Int? = null,
+        bypassRu: Boolean = false,
+        blockQuic: Boolean = false,
+        routes: Routes? = null,
+    ): String = JSONObject().apply {
         put("log", JSONObject().apply {
             // «Обычный» уровень приложения: от ядра только предупреждения и ошибки.
             // На info ядро пишет строку на каждое соединение (с адресом сайта) — лишние записи и расход батареи.
@@ -53,7 +60,9 @@ object XrayConfig {
                 put("mtu", MTU)
                 put("userLevel", 8)
             })
-            put("sniffing", sniffing())
+            // В маршрутах приложение ищется по адресу соединения, поэтому адрес назначения
+            // остаётся IP, а распознанный домен используется только для правил
+            put("sniffing", sniffing().apply { if (routes != null) put("routeOnly", true) })
         }).apply {
             if (localPort != null) put(JSONObject().apply {
                 put("tag", "app-local")
@@ -71,10 +80,14 @@ object XrayConfig {
         put("routing", JSONObject().apply {
             // Для правил по IP домен нужно разрешить; без обхода РФ это не требуется
             put("domainStrategy", if (bypassRu) "IPIfNonMatch" else "AsIs")
-            put("balancers", JSONArray().put(JSONObject().apply {
-                put("tag", BALANCER)
-                put("selector", JSONArray(listOf(SERVER_PREFIX)))
-            }))
+            put("balancers", JSONArray().apply {
+                (listOf(BALANCER) + (if (routes != null) listOf(REST) else emptyList()) + routes?.uids?.keys.orEmpty().map(::routeTag)).forEach { tag ->
+                    put(JSONObject().apply {
+                        put("tag", tag)
+                        put("selector", JSONArray(listOf(SERVER_PREFIX)))
+                    })
+                }
+            })
             put("rules", JSONArray().apply {
                 // Запросы самого приложения (обновления, подписки) — всегда через туннель
                 put(JSONObject().apply {
@@ -92,19 +105,32 @@ object XrayConfig {
                     put("port", "443")
                     put("outboundTag", "block")
                 })
-                if (bypassRu) ruRules().forEach { put(it) }
-                // Локальная сеть — напрямую
-                put(JSONObject().apply {
-                    put("type", "field")
-                    put("ip", JSONArray(listOf("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7", "fe80::/10")))
-                    put("outboundTag", "direct")
-                })
+                if (routes == null) {
+                    if (bypassRu) ruRules().forEach { put(it) }
+                    put(lanRule())
+                } else {
+                    // Локальная сеть — до правил маршрутов: напрямую для всех и без поиска приложения
+                    put(lanRule())
+                    // Сначала все правила маршрутов (с условием по приложению), потом общие:
+                    // иначе общее правило обхода РФ перехватило бы трафик приложений маршрутов
+                    routes.uids.filterValues { it.isNotEmpty() }.forEach { (id, uids) ->
+                        val process = JSONArray(uids.map(Int::toString))
+                        if (bypassRu) ruRules(routeTag(id)).forEach { put(it.put("process", process)) }
+                        put(JSONObject().apply {
+                            put("type", "field")
+                            put("process", process)
+                            put("network", "tcp,udp")
+                            put("balancerTag", routeTag(id))
+                        })
+                    }
+                    if (bypassRu) ruRules(REST).forEach { put(it) }
+                }
                 // Всё остальное — на выбранный сервер. Без этого правила ушло бы
                 // в первый исходящий списка, а не в текущий сервер.
                 put(JSONObject().apply {
                     put("type", "field")
                     put("network", "tcp,udp")
-                    put("balancerTag", BALANCER)
+                    put("balancerTag", if (routes != null) REST else BALANCER)
                 })
             })
         })
@@ -125,18 +151,25 @@ object XrayConfig {
      * Российские сайты напрямую. Порядок важен: сначала заблокированные в РФ
      * домены отправляем в туннель, потом российские домены и IP — напрямую.
      */
-    private fun ruRules(): List<JSONObject> {
+    private fun ruRules(balancer: String = BALANCER): List<JSONObject> {
         fun site(c: String) = "ext:${GeoRules.SITE_FILE}:$c"
         fun rule(key: String, values: List<String>, out: String) = JSONObject().apply {
             put("type", "field")
             put(key, JSONArray(values))
-            if (out == BALANCER) put("balancerTag", out) else put("outboundTag", out)
+            if (out == balancer) put("balancerTag", out) else put("outboundTag", out)
         }
         return listOf(
-            rule("domain", listOf(site("ru-blocked")), BALANCER),
+            rule("domain", listOf(site("ru-blocked")), balancer),
             rule("domain", listOf(site("category-ru"), site("tld-ru"), site("ru-available-only-inside")), "direct"),
             rule("ip", listOf("ext:${GeoRules.IP_FILE}:ru"), "direct"),
         )
+    }
+
+    /** Локальная сеть — напрямую. */
+    private fun lanRule() = JSONObject().apply {
+        put("type", "field")
+        put("ip", JSONArray(listOf("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7", "fe80::/10")))
+        put("outboundTag", "direct")
     }
 
     /** Конфиг для теста скорости: локальный HTTP-вход → сервер. */

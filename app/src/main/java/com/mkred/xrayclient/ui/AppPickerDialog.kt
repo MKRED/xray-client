@@ -52,7 +52,14 @@ import com.mkred.xrayclient.data.InstalledApps
  * по «Готово» — чтобы VPN-интерфейс не пересоздавался на каждую галочку.
  */
 @Composable
-fun AppPickerDialog(title: String, initial: Set<String>, onDone: (Set<String>) -> Unit, onCancel: () -> Unit) {
+fun AppPickerDialog(
+    title: String,
+    initial: Set<String>,
+    onDone: (Set<String>) -> Unit,
+    onCancel: () -> Unit,
+    /** Приложения других маршрутов: пакет → название маршрута. */
+    owners: Map<String, String> = emptyMap(),
+) {
     val context = LocalContext.current
     var apps by remember { mutableStateOf<List<AppInfo>?>(null) }
     var selected by remember { mutableStateOf(initial) }
@@ -123,7 +130,14 @@ fun AppPickerDialog(title: String, initial: Set<String>, onDone: (Set<String>) -
                             AppIcon(app.pkg)
                             Column(Modifier.weight(1f)) {
                                 Text(app.label, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(app.pkg, fontSize = 11.sp, color = C.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                val owner = owners[app.pkg]
+                                when {
+                                    owner != null && checked ->
+                                        Text("перейдёт из «$owner»", fontSize = 11.sp, color = C.Warn, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    owner != null ->
+                                        Text("сейчас в «$owner»", fontSize = 11.sp, color = C.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    else -> Text(app.pkg, fontSize = 11.sp, color = C.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
                             }
                             Checkbox(
                                 checked = checked,
@@ -139,12 +153,12 @@ fun AppPickerDialog(title: String, initial: Set<String>, onDone: (Set<String>) -
 }
 
 @Composable
-private fun AppIcon(pkg: String) {
+fun AppIcon(pkg: String, size: androidx.compose.ui.unit.Dp = 36.dp) {
     val context = LocalContext.current
     val bmp by produceState<ImageBitmap?>(null, pkg) {
         value = InstalledApps.icon(context, pkg)?.asImageBitmap()
     }
-    Box(Modifier.size(36.dp).clip(RoundedCornerShape(8.dp)).background(C.Chip)) {
-        bmp?.let { Image(it, contentDescription = null, modifier = Modifier.size(36.dp)) }
+    Box(Modifier.size(size).clip(RoundedCornerShape(size * 0.25f)).background(C.Chip)) {
+        bmp?.let { Image(it, contentDescription = null, modifier = Modifier.size(size)) }
     }
 }

@@ -136,6 +136,45 @@ object AppStore {
         d.copy(blocks = list)
     }
 
+    // ---- маршруты ----
+
+    /** Сохранить маршрут. Его приложения убираются из других маршрутов: приложение — только в одном. */
+    fun saveRoute(r: AppRoute) = update { d ->
+        val others = d.routes.map { o -> if (o.id == r.id) o else o.copy(apps = o.apps.filterNot { it in r.apps }) }
+        val i = others.indexOfFirst { it.id == r.id }
+        d.copy(routes = if (i >= 0) others.toMutableList().also { it[i] = r } else others + r)
+    }
+
+    fun deleteRoute(id: String) = update { d ->
+        d.copy(routes = d.routes.filter { it.id != id }, restRouteId = d.restRouteId.takeIf { it != id })
+    }
+
+    fun setRestRoute(id: String?) = update { d -> d.copy(restRouteId = id?.takeIf { r -> d.routes.any { it.id == r } }) }
+
+    private fun blockJson(b: PriorityBlock) = JSONObject().apply {
+        put("id", b.id); put("type", b.type.name)
+        b.subscriptionId?.let { put("sub", it) }
+        put("keywords", JSONArray(b.keywords))
+        b.serverId?.let { put("server", it) }
+        put("topN", b.topN)
+        b.maxPingMs?.let { put("maxPing", it) }
+        put("mobileOnly", b.mobileOnly)
+    }
+
+    private fun blockFrom(b: JSONObject): PriorityBlock? {
+        val type = runCatching { BlockType.valueOf(b.getString("type")) }.getOrNull() ?: return null
+        return PriorityBlock(
+            id = b.getString("id"),
+            type = type,
+            subscriptionId = b.optString("sub").ifEmpty { null },
+            keywords = b.optJSONArray("keywords").strings(),
+            serverId = b.optString("server").ifEmpty { null },
+            topN = b.optInt("topN", 5),
+            maxPingMs = if (b.has("maxPing")) b.getInt("maxPing") else null,
+            mobileOnly = b.optBoolean("mobileOnly"),
+        )
+    }
+
     // ---- JSON ----
 
     private fun toJson(d: AppData) = JSONObject().apply {
@@ -168,19 +207,18 @@ object AppStore {
         })
         put("mode", d.mode.name)
         d.selectedId?.let { put("selectedId", it) }
-        put("blocks", JSONArray().apply {
-            d.blocks.forEach { b ->
+        put("blocks", JSONArray().apply { d.blocks.forEach { put(blockJson(it)) } })
+        put("routes", JSONArray().apply {
+            d.routes.forEach { r ->
                 put(JSONObject().apply {
-                    put("id", b.id); put("type", b.type.name)
-                    b.subscriptionId?.let { put("sub", it) }
-                    put("keywords", JSONArray(b.keywords))
-                    b.serverId?.let { put("server", it) }
-                    put("topN", b.topN)
-                    b.maxPingMs?.let { put("maxPing", it) }
-                    put("mobileOnly", b.mobileOnly)
+                    put("id", r.id); put("name", r.name); put("color", r.color)
+                    put("apps", JSONArray(r.apps))
+                    put("blocks", JSONArray().apply { r.blocks.forEach { put(blockJson(it)) } })
+                    put("fallback", r.fallback.name)
                 })
             }
         })
+        d.restRouteId?.let { put("restRoute", it) }
         put("excluded", JSONArray(d.excluded.toList()))
         put("testUrl", d.testUrl)
         put("checkIntervalSec", d.checkIntervalSec)
@@ -230,19 +268,18 @@ object AppStore {
             profiles = profiles,
             mode = runCatching { SelectionMode.valueOf(o.optString("mode")) }.getOrDefault(defaults.mode),
             selectedId = o.optString("selectedId").ifEmpty { null },
-            blocks = o.optJSONArray("blocks").objects().mapNotNull { b ->
-                val type = runCatching { BlockType.valueOf(b.getString("type")) }.getOrNull() ?: return@mapNotNull null
-                PriorityBlock(
-                    id = b.getString("id"),
-                    type = type,
-                    subscriptionId = b.optString("sub").ifEmpty { null },
-                    keywords = b.optJSONArray("keywords").strings(),
-                    serverId = b.optString("server").ifEmpty { null },
-                    topN = b.optInt("topN", 5),
-                    maxPingMs = if (b.has("maxPing")) b.getInt("maxPing") else null,
-                    mobileOnly = b.optBoolean("mobileOnly"),
+            blocks = o.optJSONArray("blocks").objects().mapNotNull(::blockFrom),
+            routes = o.optJSONArray("routes").objects().map { r ->
+                AppRoute(
+                    id = r.getString("id"),
+                    name = r.optString("name"),
+                    color = r.optLong("color", 0xFF3DDC84),
+                    apps = r.optJSONArray("apps").strings(),
+                    blocks = r.optJSONArray("blocks").objects().mapNotNull(::blockFrom),
+                    fallback = runCatching { RouteFallback.valueOf(r.optString("fallback")) }.getOrDefault(RouteFallback.BLOCK),
                 )
             },
+            restRouteId = o.optString("restRoute").ifEmpty { null },
             excluded = o.optJSONArray("excluded").strings().toSet(),
             testUrl = o.optString("testUrl").ifEmpty { defaults.testUrl },
             checkIntervalSec = o.optInt("checkIntervalSec", defaults.checkIntervalSec),

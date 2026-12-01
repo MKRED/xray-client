@@ -87,10 +87,12 @@ fun HomeScreen(vm: MainViewModel, onToggle: () -> Unit, onOpenServers: () -> Uni
         }
     }
 
+    // В маршрутах прокручивается только их список, а не весь экран
+    val routes = data.mode == SelectionMode.ROUTES
     Column(
         modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
+            .then(if (routes) Modifier else Modifier.verticalScroll(rememberScrollState()))
             .padding(horizontal = 20.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(20.dp),
@@ -145,9 +147,11 @@ fun HomeScreen(vm: MainViewModel, onToggle: () -> Unit, onOpenServers: () -> Uni
             Text(modeLabel(data.mode, data.metric == com.mkred.xrayclient.data.Metric.QUALITY), color = C.AccentText, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
         }
 
-        auto?.takeIf { on && data.autoCheck && data.metric == com.mkred.xrayclient.data.Metric.QUALITY }?.let { a -> AutoStatusChip(a) }
+        auto?.takeIf { on && !routes && data.autoCheck && data.metric == com.mkred.xrayclient.data.Metric.QUALITY }?.let { a -> AutoStatusChip(a) }
 
-        Row(
+        if (routes) {
+            HomeRoutesList(vm, onOpen = onOpenServers, modifier = Modifier.weight(1f, fill = false))
+        } else Row(
             Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(16.dp))
@@ -278,6 +282,7 @@ fun modeLabel(mode: SelectionMode, quality: Boolean = false) = when (mode) {
     SelectionMode.FASTEST -> if (quality) "Авто · лучшее качество" else "Авто · самый быстрый"
     SelectionMode.PRIORITY -> "Авто · по приоритету"
     SelectionMode.MANUAL -> "Вручную"
+    SelectionMode.ROUTES -> "Маршруты"
 }
 
 fun formatElapsed(ms: Long): String {

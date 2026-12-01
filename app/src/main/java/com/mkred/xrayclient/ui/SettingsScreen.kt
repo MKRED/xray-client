@@ -114,7 +114,8 @@ fun SettingsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
             SettingsGroup {
                 SettingsRow(
                     Icons.Grid, IconTone.BLUE, "Приложения через VPN",
-                    when (data.splitMode) {
+                    if (data.mode == com.mkred.xrayclient.data.SelectionMode.ROUTES) "В режиме «Маршруты» — по маршрутам"
+                    else when (data.splitMode) {
                         SplitMode.ALL -> "Все приложения"
                         SplitMode.ONLY_SELECTED -> "Только выбранные · ${data.splitApps.size}"
                         SplitMode.BYPASS_SELECTED -> "Кроме выбранных · ${data.splitApps.size}"
@@ -485,6 +486,13 @@ fun SettingsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
         }
                 }
                 SettingsPage.APPS -> {
+        if (data.mode == com.mkred.xrayclient.data.SelectionMode.ROUTES) {
+            Text(
+                "Сейчас включён режим «Маршруты»: какие приложения идут через VPN, задаётся в маршрутах на вкладке «Режим». " +
+                    "Эта настройка действует в режимах «Быстрый», «Приоритет» и «Вручную».",
+                fontSize = 13.sp, color = C.Warn,
+            )
+        }
         Panel {
             Text("Приложения через VPN", fontWeight = FontWeight.SemiBold)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

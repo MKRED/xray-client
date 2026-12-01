@@ -15,6 +15,7 @@ import android.os.Build
 import android.os.ParcelFileDescriptor
 import androidx.core.content.ContextCompat
 import com.mkred.xrayclient.R
+import com.mkred.xrayclient.core.AppUids
 import com.mkred.xrayclient.core.AutoCheck
 import com.mkred.xrayclient.core.LocalNet
 import com.mkred.xrayclient.core.Net
@@ -22,8 +23,10 @@ import com.mkred.xrayclient.core.NetworkState
 import com.mkred.xrayclient.core.ServerSelector
 import com.mkred.xrayclient.core.XrayConfig
 import com.mkred.xrayclient.core.XrayCore
+import com.mkred.xrayclient.data.AppRoute
 import com.mkred.xrayclient.data.AppStore
 import com.mkred.xrayclient.data.Profile
+import com.mkred.xrayclient.data.RouteFallback
 import com.mkred.xrayclient.data.SelectionMode
 import com.mkred.xrayclient.data.SplitMode
 import com.mkred.xrayclient.data.Stats
@@ -95,6 +98,10 @@ class XrayVpnService : VpnService() {
     private var tun: ParcelFileDescriptor? = null
     private var controller: Core? = null
     private var current: Profile? = null
+    /** Ядро запущено в режиме «Маршруты». */
+    private var routing = false
+    /** Сервер каждого маршрута по порядку маршрутов; null — рабочих нет, действует запасной вариант. */
+    private val routeTargets = LinkedHashMap<String, Profile?>()
     private var monitor: Job? = null
     private var notifier: Job? = null
     private var traffic: Job? = null
@@ -151,11 +158,27 @@ class XrayVpnService : VpnService() {
         val data = AppStore.data.value
         AppLog.i(TAG, "Подключение: режим ${data.mode}, серверов ${AppStore.usable.value.size} из ${AppStore.profiles.value.size}")
         ServerSelector.reset()
-        val choice = ServerSelector.pick(null)
-        val profile = choice?.profile
-        if (profile == null) {
-            fail("Нет серверов — добавьте подписку")
-            return@withLock
+        routeTargets.clear()
+        val profile: Profile?
+        val reason: String
+        if (data.mode == SelectionMode.ROUTES) {
+            when {
+                !AppUids.supported -> { fail("Маршруты работают на Android 10 и новее"); return@withLock }
+                data.routes.isEmpty() -> { fail("Добавьте маршрут на вкладке «Режим»"); return@withLock }
+                AppStore.usable.value.isEmpty() -> { fail("Нет серверов — добавьте подписку"); return@withLock }
+            }
+            VpnStateHolder.set { it.copy(message = "Проверка серверов маршрутов…") }
+            refreshRoutes()
+            profile = mainProfile()
+            reason = routesSummary()
+        } else {
+            val choice = ServerSelector.pick(null)
+            profile = choice?.profile
+            if (profile == null) {
+                fail("Нет серверов — добавьте подписку")
+                return@withLock
+            }
+            reason = choice.reason
         }
 
         val iface = runCatching { establish() }
@@ -175,8 +198,8 @@ class XrayVpnService : VpnService() {
         Stats.startSession()
         Stats.recordSwitch(
             SwitchEvent(
-                System.currentTimeMillis(), null, profile.name, SwitchKind.CONNECT,
-                "режим «${modeName(data.mode)}» · ${choice.reason}",
+                System.currentTimeMillis(), null, profile?.name ?: "нет серверов", SwitchKind.CONNECT,
+                "режим «${modeName(data.mode)}» · $reason",
             ),
         )
         startMonitor()
@@ -226,6 +249,7 @@ class XrayVpnService : VpnService() {
      */
     private fun Builder.applySplitTunneling(): Builder {
         val d = AppStore.data.value
+        if (d.mode == SelectionMode.ROUTES && AppUids.supported) return applyRouteApps()
         val apps = d.splitApps - packageName
         when (d.splitMode) {
             SplitMode.ONLY_SELECTED -> {
@@ -258,20 +282,64 @@ class XrayVpnService : VpnService() {
         return this
     }
 
+    /**
+     * Маршруты: в туннель идут только приложения маршрутов, если «Остальные» — напрямую;
+     * иначе все. Какое приложение куда — решает ядро по правилам с uid.
+     */
+    private fun Builder.applyRouteApps(): Builder {
+        val d = AppStore.data.value
+        if (d.routes.any { it.id == d.restRouteId }) {
+            addDisallowedApplication(packageName)
+            AppLog.i(TAG, "Маршруты: через VPN все приложения, остальные — как «${d.routes.first { it.id == d.restRouteId }.name}»")
+            return this
+        }
+        var added = 0
+        (d.routes.flatMap { it.apps }.distinct() - packageName).forEach { pkg ->
+            runCatching { addAllowedApplication(pkg); added++ }
+                .onFailure { AppLog.w(TAG, "Приложение не найдено: $pkg") }
+        }
+        if (added == 0) {
+            AppLog.w(TAG, "В маршрутах нет приложений — туннель пропускает всё напрямую")
+            addDisallowedApplication(packageName)
+        } else {
+            AppLog.i(TAG, "Маршруты: через VPN приложений $added, остальные — напрямую")
+        }
+        return this
+    }
+
     private suspend fun reloadCore() = lock.withLock {
-        val p = current ?: return@withLock
+        if (tun == null) return@withLock
+        if (modeChanged()) return@withLock rebuild()
+        if (!routing && current == null) return@withLock
         AppLog.i(TAG, "Перезапуск ядра (изменились правила маршрутизации)")
         stopCore()
-        startCore(p)
+        startCore(current)
     }
 
     /** Новый интерфейс с текущими настройками приложений; ядро перезапускается на том же сервере. */
     private suspend fun retunnel() = lock.withLock {
-        val p = current ?: return@withLock
+        if (tun == null) return@withLock
         AppLog.i(TAG, "Пересоздание VPN-интерфейса (изменились приложения)")
+        rebuild()
+    }
+
+    /** Включили или выключили режим «Маршруты» на ходу: у него свои правила и список приложений. */
+    private fun modeChanged() = (AppStore.data.value.mode == SelectionMode.ROUTES && AppUids.supported) != routing
+
+    /** Новый интерфейс и ядро под текущий режим. Вызывать под [lock]. */
+    private suspend fun rebuild() {
+        val routes = AppStore.data.value.mode == SelectionMode.ROUTES && AppUids.supported
+        val p: Profile? = when {
+            routes -> { refreshRoutes(); mainProfile() }
+            routing || current == null -> {
+                routeTargets.clear()
+                ServerSelector.pick(null)?.profile ?: return
+            }
+            else -> current
+        }
         val fresh = runCatching { establish() }
             .onFailure { AppLog.e(TAG, "establish()", it) }
-            .getOrNull() ?: return@withLock
+            .getOrNull() ?: return
         stopCore()
         val old = tun
         tun = fresh
@@ -283,24 +351,33 @@ class XrayVpnService : VpnService() {
      * Запуск ядра со всеми рабочими серверами сразу; новые соединения идут на [p].
      * Дальше сервер меняется через [switchTo] без перезапуска.
      */
-    private fun startCore(p: Profile): Boolean {
+    private fun startCore(p: Profile?): Boolean {
         val fd = tun?.fd ?: return false
         val c = controller ?: return false
+        val d = AppStore.data.value
+        val routes = d.mode == SelectionMode.ROUTES && AppUids.supported
+        if (!routes && p == null) return false
         return try {
-            val d = AppStore.data.value
-            val servers = AppStore.usable.value + p
-            AppLog.i(TAG, "Запуск ядра: «${p.name}» ${p.protocol} ${p.address}:${p.port} ${p.network}/${p.security}, серверов в ядре: ${servers.size}")
+            val chosen = listOfNotNull(p) + routeTargets.values.filterNotNull()
+            val servers = AppStore.usable.value + chosen
+            if (p != null) AppLog.i(TAG, "Запуск ядра: «${p.name}» ${p.protocol} ${p.address}:${p.port} ${p.network}/${p.security}, серверов в ядре: ${servers.size}")
+            else AppLog.i(TAG, "Запуск ядра без основного сервера, серверов в ядре: ${servers.size}")
+            val plan = if (routes) XrayConfig.Routes(
+                d.routes.associate { r -> r.id to AppUids.uids(this, r.apps) },
+            ) else null
+            if (routes) AppUids.attach(this) else AppUids.detach()
             synchronized(coreLock) {
-                fun start(list: List<Profile>) = c.start(XrayConfig.forVpn(list, d.logLevel, localPort, d.bypassRu, d.blockQuic), fd)
+                fun start(list: List<Profile>) = c.start(XrayConfig.forVpn(list, d.logLevel, localPort, d.bypassRu, d.blockQuic, plan), fd)
                 try {
                     start(servers)
                 } catch (e: Exception) {
                     // Один сервер с параметрами, которые ядро не принимает, не должен мешать подключиться
-                    AppLog.w(TAG, "Ядро не приняло список серверов (${e.message}), запуск только с «${p.name}»")
-                    start(listOf(p))
+                    AppLog.w(TAG, "Ядро не приняло список серверов (${e.message}), запуск только с выбранными")
+                    start(chosen.ifEmpty { listOfNotNull(AppStore.usable.value.firstOrNull()) })
                 }
+                routing = routes
                 try {
-                    c.use(XrayConfig.BALANCER, XrayConfig.serverTag(p))
+                    if (routes) applyRouteTargets(c) else c.use(XrayConfig.BALANCER, XrayConfig.serverTag(p!!))
                 } catch (e: Exception) {
                     runCatching { c.stop() }
                     throw e
@@ -317,18 +394,110 @@ class XrayVpnService : VpnService() {
         }
     }
 
-    private fun markConnected(p: Profile) {
+    private fun markConnected(p: Profile?) {
         current = p
+        val servers = if (routing) routeTargets.mapValues { it.value?.id } else emptyMap()
         VpnStateHolder.set {
             it.copy(
                 status = VpnStatus.CONNECTED,
-                profileId = p.id,
-                profileName = p.name,
+                profileId = p?.id,
+                profileName = p?.name,
                 connectedAt = if (it.connectedAt == 0L) System.currentTimeMillis() else it.connectedAt,
                 message = null,
+                routeServers = servers,
             )
         }
         updateNotification()
+    }
+
+    // ---- маршруты ----
+
+    private fun route(id: String?): AppRoute? = id?.let { r -> AppStore.data.value.routes.firstOrNull { it.id == r } }
+
+    /** Выбрать серверы всех маршрутов заново (подключение, пересборка). */
+    private suspend fun refreshRoutes() {
+        val routes = AppStore.data.value.routes
+        val known = HashMap(routeTargets.filterKeys { id -> routes.any { it.id == id } })
+        ServerSelector.pickRoutes(known, immediate = true).forEach { known[it.route.id] = it.profile }
+        routeTargets.clear()
+        routes.forEach { routeTargets[it.id] = known[it.id] }
+        AppLog.i(TAG, "Маршруты: ${routesSummary()}")
+    }
+
+    private fun routesSummary() = AppStore.data.value.routes.joinToString(", ") { r ->
+        "«${r.name}» → ${routeTargets[r.id]?.let { "«${it.name}»" } ?: fallbackName(r)}"
+    }
+
+    private fun fallbackName(r: AppRoute) =
+        if (r.fallback == RouteFallback.DIRECT) "напрямую (нет серверов)" else "без интернета (нет серверов)"
+
+    /** Основной сервер: у маршрута «Остальных», иначе первый работающий. Для уведомления и запросов приложения. */
+    private fun mainProfile(): Profile? =
+        route(AppStore.data.value.restRouteId)?.let { routeTargets[it.id] }
+            ?: routeTargets.values.firstOrNull { it != null }
+
+    /** Куда идут приложения маршрута: его сервер или запасной вариант. */
+    private fun targetTag(c: Core, r: AppRoute): String {
+        val p = routeTargets[r.id] ?: return if (r.fallback == RouteFallback.DIRECT) "direct" else "block"
+        val tag = XrayConfig.serverTag(p)
+        if (!c.hasOutbound(tag)) c.addOutbound(XrayConfig.serverOutbound(p))
+        return tag
+    }
+
+    /** Цели всех балансировщиков маршрутов. Вызывать под [coreLock]. */
+    private fun applyRouteTargets(c: Core) {
+        val d = AppStore.data.value
+        d.routes.forEach { r -> c.use(XrayConfig.routeTag(r.id), targetTag(c, r)) }
+        val rest = route(d.restRouteId)
+        // Остальные: как их маршрут. Если они напрямую, в туннеле только приложения маршрутов,
+        // и неопознанное соединение — тоже чьё-то из них: ведём его как первый маршрут с приложениями.
+        val restTag = when {
+            rest != null -> targetTag(c, rest)
+            else -> d.routes.firstOrNull { it.apps.isNotEmpty() }?.let { targetTag(c, it) } ?: "direct"
+        }
+        c.use(XrayConfig.REST, restTag)
+        // Запросы самого приложения — через любой работающий сервер, без него — напрямую
+        val main = rest?.takeIf { routeTargets[it.id] != null } ?: d.routes.firstOrNull { routeTargets[it.id] != null }
+        c.use(XrayConfig.BALANCER, main?.let { targetTag(c, it) } ?: "direct")
+    }
+
+    /** Проверка маршрутов: каждый переходит на свой лучший сервер без перезапуска ядра. */
+    private suspend fun reselectRoutes(cause: String?) {
+        val routes = AppStore.data.value.routes
+        // Маршрут добавлен или удалён — нужны новые правила и балансировщики
+        if (routes.map { it.id } != routeTargets.keys.toList()) {
+            AppLog.i(TAG, "Изменился список маршрутов — пересборка")
+            rebuild()
+            return
+        }
+        val changes = ServerSelector.pickRoutes(HashMap(routeTargets), immediate = cause != null)
+        val now = System.currentTimeMillis()
+        changes.forEach { ch ->
+            val from = routeTargets[ch.route.id]
+            routeTargets[ch.route.id] = ch.profile
+            Stats.recordSwitch(
+                SwitchEvent(
+                    now, from?.name, ch.profile?.name ?: "нет серверов",
+                    if (cause != null) SwitchKind.SETTINGS else ch.kind,
+                    "«${ch.route.name}» · " + listOfNotNull(cause, ch.reason).joinToString(" · "),
+                ),
+            )
+        }
+        // Настройки могли поменять запасной вариант или «Остальных» — цели применяем и без смены серверов
+        if (changes.isEmpty() && cause == null) return
+        val live = synchronized(coreLock) {
+            val c = controller
+            c != null && c.isRunning && runCatching { applyRouteTargets(c) }
+                .onFailure { AppLog.w(TAG, "Переключение маршрутов на ходу не удалось, перезапуск ядра: ${it.message}") }
+                .isSuccess
+        }
+        if (live) {
+            if (changes.isNotEmpty()) AppLog.i(TAG, "Маршруты переключены без перезапуска ядра: ${routesSummary()}")
+            markConnected(mainProfile())
+        } else {
+            stopCore()
+            startCore(mainProfile())
+        }
     }
 
     /**
@@ -371,6 +540,11 @@ class XrayVpnService : VpnService() {
      */
     private suspend fun reselect(cause: String? = null) = lock.withLock {
         if (tun == null) return@withLock
+        if (modeChanged()) {
+            AppLog.i(TAG, "Сменился режим — пересборка")
+            return@withLock rebuild()
+        }
+        if (routing) return@withLock reselectRoutes(cause)
         val choice = ServerSelector.pick(current, immediate = cause != null) ?: return@withLock
         if (choice.profile.id == current?.id) return@withLock
         if (cause != null) switchTo(choice.profile, SwitchKind.SETTINGS, "$cause · ${choice.reason}")
@@ -427,6 +601,7 @@ class XrayVpnService : VpnService() {
         SelectionMode.FASTEST -> "Быстрый"
         SelectionMode.PRIORITY -> "По приоритету"
         SelectionMode.MANUAL -> "Вручную"
+        SelectionMode.ROUTES -> "Маршруты"
     }
 
     /** Периодическая проверка: переключаемся, если текущий упал или нашёлся лучше. */
@@ -435,10 +610,11 @@ class XrayVpnService : VpnService() {
         notifier?.cancel()
         notifier = scope.launch {
             combine(AppStore.data, AppStore.delays, VpnStateHolder.state, Stats.speeds) { d, delays, st, speeds ->
-                listOf(d.mode, d.metric, st.profileId, st.profileId?.let { delays[it] }, st.profileId?.let { speeds[it]?.lastOrNull() })
+                listOf(d.mode, d.metric, st.profileId, st.profileId?.let { delays[it] }, st.profileId?.let { speeds[it]?.lastOrNull() },
+                    st.routeServers, st.routeServers.values.map { id -> id?.let { delays[it] } })
             }
                 .distinctUntilChanged()
-                .collect { if (current != null) updateNotification() }
+                .collect { if (current != null || routing) updateNotification() }
         }
     }
 
@@ -453,7 +629,12 @@ class XrayVpnService : VpnService() {
                 lastMobile = mobile
                 AppLog.i(TAG, "Сеть: ${if (mobile) "мобильная" else "Wi-Fi/другая"}")
                 val d = AppStore.data.value
-                if (d.mode == SelectionMode.PRIORITY && d.blocks.any { it.mobileOnly }) {
+                val mobileBlocks = when (d.mode) {
+                    SelectionMode.PRIORITY -> d.blocks.any { it.mobileOnly }
+                    SelectionMode.ROUTES -> d.routes.any { r -> r.blocks.any { it.mobileOnly } }
+                    else -> false
+                }
+                if (mobileBlocks) {
                     scope.launch { reselect("сменилась сеть") }
                 }
             }
@@ -527,6 +708,24 @@ class XrayVpnService : VpnService() {
                 val now = System.currentTimeMillis()
                 val fullEvery = (if (AutoCheck.screenOn) maxOf(FULL_CHECK_SEC, interval) else FULL_CHECK_SCREEN_OFF_SEC) * 1000L
                 runCatching {
+                    if (routing) {
+                        // Маршрут без серверов ждёт не дольше минуты; иначе — как обычно
+                        val down = routeTargets.values.any { it == null }
+                        if (now - lastFull >= (if (down) minOf(fullEvery, 60_000L) else fullEvery)) {
+                            lastFull = now
+                            reselect()
+                            return@runCatching
+                        }
+                        val failed = routeTargets.values.filterNotNull().distinctBy { it.id }.filter { p ->
+                            XrayCore.measure(p, d.testUrl).also { AppStore.setDelay(p.id, it) } <= 0
+                        }
+                        if (failed.isNotEmpty()) {
+                            AppLog.i(TAG, "Не ответили: ${failed.joinToString { "«${it.name}»" }} — проверяю маршруты")
+                            lastFull = now
+                            reselect()
+                        }
+                        return@runCatching
+                    }
                     if (d.mode != SelectionMode.MANUAL && now - lastFull >= fullEvery) {
                         lastFull = now
                         reselect()
@@ -566,6 +765,9 @@ class XrayVpnService : VpnService() {
         tun = null
         controller = null
         current = null
+        routing = false
+        routeTargets.clear()
+        AppUids.detach()
         VpnStateHolder.set { VpnState() }
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
@@ -583,12 +785,22 @@ class XrayVpnService : VpnService() {
     }
 
     private fun updateNotification() {
+        if (routing) {
+            val text = AppStore.data.value.routes.joinToString(" · ") { r ->
+                val p = routeTargets[r.id]
+                r.name + ": " + (p?.let { AppStore.delays.value[it.id]?.takeIf { d -> d > 0 }?.let { d -> "$d мс" } ?: it.name } ?: "нет серверов")
+            }
+            getSystemService(NotificationManager::class.java)
+                .notify(NOTIFICATION_ID, notification("Подключено · Маршруты", text))
+            return
+        }
         val p = current ?: return
         val quality = AppStore.data.value.metric == com.mkred.xrayclient.data.Metric.QUALITY
         val mode = when (AppStore.data.value.mode) {
             SelectionMode.FASTEST -> if (quality) "Лучший" else "Быстрый"
             SelectionMode.PRIORITY -> "По приоритету"
             SelectionMode.MANUAL -> "Вручную"
+            SelectionMode.ROUTES -> "Маршруты"
         }
         val ping = if (quality) " · качество " + com.mkred.xrayclient.core.Quality.of(p).label
         else AppStore.delays.value[p.id]?.takeIf { it > 0 }?.let { " · $it мс" }.orEmpty()

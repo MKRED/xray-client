@@ -1,7 +1,9 @@
 package com.mkred.xrayclient.core
 
+import com.mkred.xrayclient.data.AppRoute
 import com.mkred.xrayclient.data.AppStore
 import com.mkred.xrayclient.data.Metric
+import com.mkred.xrayclient.data.PriorityBlock
 import com.mkred.xrayclient.data.Profile
 import com.mkred.xrayclient.data.SelectionMode
 import com.mkred.xrayclient.data.SwitchKind
@@ -26,13 +28,11 @@ object ServerSelector {
     /** Сколько проверок подряд блок выше должен быть рабочим, чтобы на него вернуться. */
     private const val UP_CHECKS = 2
 
-    /** Блок выше текущего, который ждёт подтверждения, и сколько раз подряд он был рабочим. */
-    private var pendingUpBlock: String? = null
-    private var pendingUpCount = 0
+    private val mainUp = UpState()
 
     fun reset() {
-        pendingUpBlock = null
-        pendingUpCount = 0
+        mainUp.reset()
+        routeUp.clear()
     }
 
     /**
@@ -46,6 +46,8 @@ object ServerSelector {
             SelectionMode.MANUAL -> manual(current)
             SelectionMode.FASTEST -> fastest(current)
             SelectionMode.PRIORITY -> priority(current, immediate)
+            // В режиме маршрутов сервер у каждого маршрута свой: pickRoutes
+            SelectionMode.ROUTES -> null
         }
         if (choice != null && choice.profile.id != current?.id) {
             AppLog.i(TAG, "Режим ${data.mode}: «${current?.name}» → «${choice.profile.name}» (${choice.reason})")
@@ -105,13 +107,42 @@ object ServerSelector {
 
     // ---- приоритет по блокам ----
 
+    /** Блок выше текущего, который ждёт подтверждения, и сколько раз подряд он был рабочим. */
+    private class UpState {
+        var block: String? = null
+        var count = 0
+        fun reset() { block = null; count = 0 }
+    }
+
+    /** Итог проверки блоков: [found] — есть ли рабочий сервер; [choice] — куда перейти (null — остаться). */
+    private class Prio(val found: Boolean, val choice: Choice?)
+
     private suspend fun priority(current: Profile?, immediate: Boolean): Choice? {
+        val data = AppStore.data.value
+        val r = prioritize(Blocks.withAny(data), mainUp, current, immediate, HashMap())
+        if (r.found) return r.choice
+        // Ни одного рабочего: при работающем VPN остаёмся, при подключении пробуем первый
+        if (current != null) return null
+        val p = AppStore.usable.value.firstOrNull() ?: return null
+        return Choice(p, SwitchKind.CONNECT, "нет рабочих серверов, пробуем первый")
+    }
+
+    /**
+     * Блоки сверху вниз: первый блок с рабочим сервером, внутри — лучший.
+     * Вверх по приоритету возвращаемся после [UP_CHECKS] проверок подряд.
+     * [delays] — общий кэш замеров на один проход (маршруты делят его между собой).
+     */
+    private suspend fun prioritize(
+        blocks: List<PriorityBlock>,
+        up: UpState,
+        current: Profile?,
+        immediate: Boolean,
+        delays: HashMap<String, Long>,
+    ): Prio {
         val data = AppStore.data.value
         val usable = AppStore.usable.value
         val url = data.testUrl
         val mobile = NetworkState.isMobile()
-        val blocks = Blocks.withAny(data)
-        val delays = HashMap<String, Long>()
 
         suspend fun measured(list: List<Profile>): Map<String, Long> {
             val todo = list.filter { it.id !in delays }
@@ -134,18 +165,13 @@ object ServerSelector {
                 break
             }
         }
-        val target = targetBest ?: run {
-            // Ни одного рабочего: при работающем VPN остаёмся, при подключении пробуем первый
-            if (current != null) return null
-            val p = usable.firstOrNull() ?: return null
-            return Choice(p, SwitchKind.CONNECT, "нет рабочих серверов, пробуем первый")
-        }
+        val target = targetBest ?: return Prio(false, null)
         val targetBlock = blocks[targetIdx]
         val blockName = if (Blocks.isAny(targetBlock)) Blocks.ANY_TITLE else "блок ${targetIdx + 1}"
 
         if (current == null) {
-            reset()
-            return Choice(target, SwitchKind.CONNECT, blockName)
+            up.reset()
+            return Prio(true, Choice(target, SwitchKind.CONNECT, blockName))
         }
 
         // В каком блоке сейчас текущий сервер (первый подходящий по порядку)
@@ -156,10 +182,10 @@ object ServerSelector {
                 Blocks.passes(b, delays[current.id])
         }
 
-        return when {
+        val choice = when {
             // Текущий никуда не подходит (упал, исключён, не проходит условия) — сразу уходим
             currentIdx < 0 -> {
-                reset()
+                up.reset()
                 val failed = (delays[current.id] ?: -1) <= 0
                 Choice(target, if (failed) SwitchKind.FAIL else SwitchKind.SETTINGS,
                     if (failed) "не отвечал" else "не подходит под блоки")
@@ -167,26 +193,63 @@ object ServerSelector {
             // Ожил блок выше — возвращаемся после нескольких проверок подряд
             targetIdx < currentIdx -> {
                 if (immediate) {
-                    reset()
-                    return Choice(target, SwitchKind.PRIORITY, "$blockName выше по приоритету")
+                    up.reset()
+                    return Prio(true, Choice(target, SwitchKind.PRIORITY, "$blockName выше по приоритету"))
                 }
-                if (pendingUpBlock == targetBlock.id) pendingUpCount++ else {
-                    pendingUpBlock = targetBlock.id
-                    pendingUpCount = 1
+                if (up.block == targetBlock.id) up.count++ else {
+                    up.block = targetBlock.id
+                    up.count = 1
                 }
-                if (pendingUpCount >= UP_CHECKS) {
-                    reset()
+                if (up.count >= UP_CHECKS) {
+                    up.reset()
                     Choice(target, SwitchKind.PRIORITY, "$blockName снова доступен")
                 } else {
-                    AppLog.i(TAG, "$blockName доступен ($pendingUpCount/$UP_CHECKS), ждём подтверждения")
+                    AppLog.i(TAG, "$blockName доступен (${up.count}/$UP_CHECKS), ждём подтверждения")
                     null
                 }
             }
             // Тот же блок — правило «заметно быстрее»
             else -> {
-                reset()
+                up.reset()
                 betterInGroup(current, target, AppStore.delays.value + delays)
             }
         }
+        return Prio(true, choice)
+    }
+
+    // ---- маршруты ----
+
+    /**
+     * Решение для маршрута: [profile] — сервер, null — рабочих нет (сработает запасной вариант маршрута).
+     */
+    data class RouteChoice(val route: AppRoute, val profile: Profile?, val kind: SwitchKind, val reason: String)
+
+    private val routeUp = HashMap<String, UpState>()
+
+    /**
+     * Выбор сервера для каждого маршрута по его блокам. Пинг меряется один раз на проход.
+     * @param current текущий сервер каждого маршрута (нет ключа или null — не выбран или запасной вариант)
+     * @return только маршруты, у которых выбор изменился
+     */
+    suspend fun pickRoutes(current: Map<String, Profile?>, immediate: Boolean = false): List<RouteChoice> {
+        val routes = AppStore.data.value.routes
+        routeUp.keys.retainAll(routes.map { it.id }.toSet())
+        val delays = HashMap<String, Long>()
+        val out = ArrayList<RouteChoice>()
+        for (r in routes) {
+            val cur = current[r.id]
+            val res = prioritize(r.blocks, routeUp.getOrPut(r.id) { UpState() }, cur, immediate, delays)
+            when {
+                !res.found -> if (cur != null || r.id !in current) {
+                    out += RouteChoice(r, null, if (cur == null) SwitchKind.CONNECT else SwitchKind.FAIL, "нет рабочих серверов")
+                }
+                res.choice != null && res.choice.profile.id != cur?.id ->
+                    out += RouteChoice(r, res.choice.profile, res.choice.kind, res.choice.reason)
+            }
+        }
+        out.forEach { c ->
+            AppLog.i(TAG, "Маршрут «${c.route.name}»: «${current[c.route.id]?.name}» → «${c.profile?.name ?: "нет серверов"}» (${c.reason})")
+        }
+        return out
     }
 }
