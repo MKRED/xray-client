@@ -10,12 +10,33 @@ object XrayConfig {
 
     const val MTU = 1500
 
-    /** Полный конфиг для работы VPN: TUN-вход → прокси. */
+    /** Тег балансировщика: все правила «через VPN» ведут на него, сервер — его цель. */
+    const val BALANCER = "proxy"
+    private const val SERVER_PREFIX = "s-"
+
+    /**
+     * Тег исходящего сервера. Зависит от всех параметров подключения, поэтому
+     * изменившийся в подписке сервер получает новый исходящий, а не старый с тем же id.
+     */
+    fun serverTag(p: Profile): String {
+        val raw = outbound(p, "").toString()
+        val d = java.security.MessageDigest.getInstance("SHA-1").digest(raw.toByteArray())
+        return SERVER_PREFIX + d.take(6).joinToString("") { "%02x".format(it) }
+    }
+
+    /** Исходящий сервера с его тегом — для добавления в работающее ядро. */
+    fun serverOutbound(p: Profile): String = outbound(p, serverTag(p)).toString()
+
+    /**
+     * Полный конфиг для работы VPN: TUN-вход → балансировщик → один из серверов.
+     * В ядро загружаются сразу все серверы, переключение — смена цели балансировщика,
+     * без перезапуска ядра и без обрыва открытых соединений.
+     */
     /**
      * @param localPort порт локального HTTP-прокси для запросов самого приложения
      *                  (обновления, подписки): приложение исключено из туннеля.
      */
-    fun forVpn(p: Profile, logLevel: String = "info", localPort: Int? = null, bypassRu: Boolean = false, blockQuic: Boolean = false): String = JSONObject().apply {
+    fun forVpn(servers: List<Profile>, logLevel: String = "info", localPort: Int? = null, bypassRu: Boolean = false, blockQuic: Boolean = false): String = JSONObject().apply {
         put("log", JSONObject().apply {
             // «Обычный» уровень приложения: от ядра только предупреждения и ошибки.
             // На info ядро пишет строку на каждое соединение (с адресом сайта) — лишние записи и расход батареи.
@@ -43,19 +64,23 @@ object XrayConfig {
             })
         })
         put("outbounds", JSONArray().apply {
-            put(outbound(p))
+            servers.distinctBy { serverTag(it) }.forEach { put(outbound(it, serverTag(it))) }
             put(JSONObject().put("tag", "direct").put("protocol", "freedom"))
             put(JSONObject().put("tag", "block").put("protocol", "blackhole"))
         })
         put("routing", JSONObject().apply {
             // Для правил по IP домен нужно разрешить; без обхода РФ это не требуется
             put("domainStrategy", if (bypassRu) "IPIfNonMatch" else "AsIs")
+            put("balancers", JSONArray().put(JSONObject().apply {
+                put("tag", BALANCER)
+                put("selector", JSONArray(listOf(SERVER_PREFIX)))
+            }))
             put("rules", JSONArray().apply {
                 // Запросы самого приложения (обновления, подписки) — всегда через туннель
                 put(JSONObject().apply {
                     put("type", "field")
                     put("inboundTag", JSONArray(listOf("app-local")))
-                    put("outboundTag", "proxy")
+                    put("balancerTag", BALANCER)
                 })
                 // QUIC (UDP 443) внутри VLESS поверх TCP работает плохо: два контроля перегрузки
                 // мешают друг другу. Блокируем — YouTube и браузеры сами переходят на TCP.
@@ -73,6 +98,13 @@ object XrayConfig {
                     put("type", "field")
                     put("ip", JSONArray(listOf("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7", "fe80::/10")))
                     put("outboundTag", "direct")
+                })
+                // Всё остальное — на выбранный сервер. Без этого правила ушло бы
+                // в первый исходящий списка, а не в текущий сервер.
+                put(JSONObject().apply {
+                    put("type", "field")
+                    put("network", "tcp,udp")
+                    put("balancerTag", BALANCER)
                 })
             })
         })
@@ -98,10 +130,10 @@ object XrayConfig {
         fun rule(key: String, values: List<String>, out: String) = JSONObject().apply {
             put("type", "field")
             put(key, JSONArray(values))
-            put("outboundTag", out)
+            if (out == BALANCER) put("balancerTag", out) else put("outboundTag", out)
         }
         return listOf(
-            rule("domain", listOf(site("ru-blocked")), "proxy"),
+            rule("domain", listOf(site("ru-blocked")), BALANCER),
             rule("domain", listOf(site("category-ru"), site("tld-ru"), site("ru-available-only-inside")), "direct"),
             rule("ip", listOf("ext:${GeoRules.IP_FILE}:ru"), "direct"),
         )
@@ -131,8 +163,8 @@ object XrayConfig {
         put("destOverride", JSONArray(listOf("http", "tls", "quic")))
     }
 
-    fun outbound(p: Profile): JSONObject = JSONObject().apply {
-        put("tag", "proxy")
+    fun outbound(p: Profile, tag: String = "proxy"): JSONObject = JSONObject().apply {
+        put("tag", tag)
         put("protocol", p.protocol.name.lowercase())
         put("settings", JSONObject().apply {
             put("address", p.address)
