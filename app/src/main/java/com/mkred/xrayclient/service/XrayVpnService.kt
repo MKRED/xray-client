@@ -102,6 +102,8 @@ class XrayVpnService : VpnService() {
     private var routing = false
     /** Сервер каждого маршрута по порядку маршрутов; null — рабочих нет, действует запасной вариант. */
     private val routeTargets = LinkedHashMap<String, Profile?>()
+    /** Трафик по исходящим с прошлой сводки (маршруты): тег → (отправлено, получено). */
+    private val tagTraffic = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, Long>>()
     private var monitor: Job? = null
     private var notifier: Job? = null
     private var traffic: Job? = null
@@ -461,6 +463,18 @@ class XrayVpnService : VpnService() {
         c.use(XrayConfig.BALANCER, main?.let { targetTag(c, it) } ?: "direct")
     }
 
+    /** «сервер ↑отправлено ↓получено» с прошлой сводки; null — трафика не было. */
+    private fun trafficSummary(): String? {
+        val snap = tagTraffic.keys.toList().associateWith { tagTraffic.remove(it) ?: (0L to 0L) }
+            .filterValues { it.first + it.second >= 1024 }
+        if (snap.isEmpty()) return null
+        val names = (AppStore.usable.value + routeTargets.values.filterNotNull()).associateBy({ XrayConfig.serverTag(it) }, { it.name })
+        fun mb(b: Long) = "%.1f".format(b / 1_048_576.0)
+        return snap.entries.sortedByDescending { it.value.first + it.value.second }.joinToString(", ") { (tag, t) ->
+            "${names[tag]?.let { "«$it»" } ?: tag} ↑${mb(t.first)} МБ ↓${mb(t.second)} МБ"
+        }
+    }
+
     /** Проверка маршрутов: каждый переходит на свой лучший сервер без перезапуска ядра. */
     private suspend fun reselectRoutes(cause: String?) {
         val routes = AppStore.data.value.routes
@@ -589,6 +603,11 @@ class XrayVpnService : VpnService() {
         var up = 0L
         runCatching { c.queryTraffic() }.getOrDefault("").split(';').forEach { entry ->
             val parts = entry.split(',')
+            // Для сводки в логе маршрутов: сколько ушло через каждый исходящий, включая direct
+            if (routing && parts.size == 3) parts[2].toLongOrNull()?.let { v ->
+                val cur = tagTraffic[parts[0]] ?: (0L to 0L)
+                tagTraffic[parts[0]] = if (parts[1] == "uplink") cur.first + v to cur.second else cur.first to cur.second + v
+            }
             // Серверы — исходящие с тегами s-…; direct и block не считаем
             if (parts.size != 3 || !parts[0].startsWith("s-")) return@forEach
             val v = parts[2].toLongOrNull() ?: return@forEach
@@ -709,6 +728,10 @@ class XrayVpnService : VpnService() {
                 val fullEvery = (if (AutoCheck.screenOn) maxOf(FULL_CHECK_SEC, interval) else FULL_CHECK_SCREEN_OFF_SEC) * 1000L
                 runCatching {
                     if (routing) {
+                        AppUids.drainSummary(this@XrayVpnService) { pkg ->
+                            AppStore.data.value.routes.firstOrNull { pkg in it.apps }?.let { "«${it.name}»" }
+                        }?.let { AppLog.i(TAG, "Соединения по приложениям: $it") }
+                        trafficSummary()?.let { AppLog.i(TAG, "Трафик по серверам: $it") }
                         // Маршрут без серверов ждёт не дольше минуты; иначе — как обычно
                         val down = routeTargets.values.any { it == null }
                         if (now - lastFull >= (if (down) minOf(fullEvery, 60_000L) else fullEvery)) {
