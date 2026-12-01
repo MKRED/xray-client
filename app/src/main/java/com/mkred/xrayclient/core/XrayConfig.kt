@@ -13,6 +13,20 @@ object XrayConfig {
     /** Тег балансировщика: все правила «через VPN» ведут на него, сервер — его цель. */
     const val BALANCER = "proxy"
     private const val SERVER_PREFIX = "s-"
+    private const val ROUTE_PREFIX = "r-"
+
+    /** Тег балансировщика маршрута: его цель — сервер маршрута, «block» или «direct». */
+    fun routeTag(routeId: String) = ROUTE_PREFIX + routeId
+
+    /**
+     * Балансировщик «остальных» в режиме маршрутов: всё, что не попало ни в один маршрут.
+     * Цель — как у маршрута «Остальных» или «direct». [BALANCER] там обслуживает только
+     * запросы самого приложения (обновления, подписки).
+     */
+    const val REST = "rest"
+
+    /** Правила режима «Маршруты»: [uids] — приложения каждого маршрута по порядку (id маршрута → uid). */
+    class Routes(val uids: Map<String, List<Int>>)
 
     /**
      * Тег исходящего сервера. Зависит от всех параметров подключения, поэтому
