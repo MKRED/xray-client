@@ -43,7 +43,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import libv2ray.CoreController
+import xraycore.Core
 
 class XrayVpnService : VpnService() {
 
@@ -93,7 +93,7 @@ class XrayVpnService : VpnService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val lock = Mutex()
     private var tun: ParcelFileDescriptor? = null
-    private var controller: CoreController? = null
+    private var controller: Core? = null
     private var current: Profile? = null
     private var monitor: Job? = null
     private var notifier: Job? = null
@@ -165,7 +165,7 @@ class XrayVpnService : VpnService() {
             return@withLock
         }
         tun = iface
-        controller = XrayCore.newController { }
+        controller = XrayCore.newCore()
         localPort = runCatching { Net.freePort() }.getOrNull()
 
         if (!startCore(profile)) {
@@ -284,7 +284,7 @@ class XrayVpnService : VpnService() {
         val c = controller ?: return false
         return try {
             AppLog.i(TAG, "Запуск ядра: «${p.name}» ${p.protocol} ${p.address}:${p.port} ${p.network}/${p.security}")
-            synchronized(coreLock) { synchronized(XrayCore.startLock) { c.startLoop(XrayConfig.forVpn(p, AppStore.data.value.logLevel, localPort, AppStore.data.value.bypassRu, AppStore.data.value.blockQuic), fd) } }
+            synchronized(coreLock) { c.start(XrayConfig.forVpn(p, AppStore.data.value.logLevel, localPort, AppStore.data.value.bypassRu, AppStore.data.value.blockQuic), fd) }
             Net.proxyPort = localPort
             AppLog.i(TAG, "Ядро запущено")
             current = p
@@ -316,7 +316,7 @@ class XrayVpnService : VpnService() {
 
     private fun stopCore() = synchronized(coreLock) {
         Net.proxyPort = null
-        runCatching { controller?.stopLoop() }
+        runCatching { controller?.stop() }
     }
 
     /**
@@ -367,7 +367,7 @@ class XrayVpnService : VpnService() {
         if (!c.isRunning) return 0L to 0L
         var down = 0L
         var up = 0L
-        runCatching { c.queryAllOutboundTrafficStats() }.getOrDefault("").split(';').forEach { entry ->
+        runCatching { c.queryTraffic() }.getOrDefault("").split(';').forEach { entry ->
             val parts = entry.split(',')
             if (parts.size != 3 || parts[0] != "proxy") return@forEach
             val v = parts[2].toLongOrNull() ?: return@forEach

@@ -1,0 +1,112 @@
+package xraycore
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"strings"
+	"time"
+
+	xnet "github.com/xtls/xray-core/common/net"
+	"github.com/xtls/xray-core/core"
+	"github.com/xtls/xray-core/infra/conf/serial"
+)
+
+const (
+	delayTimeout  = 12 * time.Second
+	delayAttempts = 2
+	defaultURL    = "https://www.google.com/generate_204"
+)
+
+// MeasureDelay — задержка в мс до url через исходящие из config (без входов).
+// Берётся лучшая из двух попыток: первая включает установку соединения с сервером.
+func MeasureDelay(config, url string) (int64, error) {
+	cfg, err := serial.LoadJSONConfig(strings.NewReader(config))
+	if err != nil {
+		return -1, fmt.Errorf("конфиг: %w", err)
+	}
+	// Для проверки нужны только исходящие: без входов ядро не занимает порты и TUN
+	cfg.Inbound = nil
+	keep := cfg.App[:0]
+	for _, a := range cfg.App {
+		switch a.Type {
+		case "xray.app.proxyman.OutboundConfig", "xray.app.dispatcher.Config", "xray.app.log.Config":
+			keep = append(keep, a)
+		}
+	}
+	cfg.App = keep
+
+	inst, err := core.New(cfg)
+	if err != nil {
+		return -1, fmt.Errorf("ядро: %w", err)
+	}
+	if err := inst.Start(); err != nil {
+		return -1, fmt.Errorf("запуск ядра: %w", err)
+	}
+	defer inst.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), delayTimeout)
+	defer cancel()
+	return measure(ctx, inst, url)
+}
+
+func measure(ctx context.Context, inst *core.Instance, url string) (int64, error) {
+	if url == "" {
+		url = defaultURL
+	}
+	tr := &http.Transport{
+		TLSHandshakeTimeout: 6 * time.Second,
+		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			dest, err := xnet.ParseDestination(network + ":" + addr)
+			if err != nil {
+				return nil, err
+			}
+			return core.Dial(ctx, inst, dest)
+		},
+	}
+	defer tr.CloseIdleConnections()
+	client := &http.Client{Transport: tr, Timeout: delayTimeout}
+
+	best := int64(-1)
+	var lastErr error
+	for i := 0; i < delayAttempts && ctx.Err() == nil; i++ {
+		ms, err := once(ctx, client, url)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		if best < 0 || ms < best {
+			best = ms
+		}
+	}
+	if best < 0 {
+		if lastErr == nil {
+			lastErr = ctx.Err()
+		}
+		return -1, lastErr
+	}
+	return best, nil
+}
+
+func once(ctx context.Context, client *http.Client, url string) (int64, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return -1, err
+	}
+	start := time.Now()
+	resp, err := client.Do(req)
+	if err != nil {
+		return -1, err
+	}
+	_, err = io.Copy(io.Discard, resp.Body)
+	resp.Body.Close()
+	if err != nil {
+		return -1, err
+	}
+	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusNoContent {
+		return -1, fmt.Errorf("ответ %s", resp.Status)
+	}
+	return time.Since(start).Milliseconds(), nil
+}

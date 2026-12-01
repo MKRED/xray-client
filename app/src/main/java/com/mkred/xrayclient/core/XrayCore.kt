@@ -12,11 +12,10 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
-import libv2ray.CoreCallbackHandler
-import libv2ray.CoreController
-import libv2ray.Libv2ray
+import xraycore.Core
+import xraycore.Xraycore
 
-/** Тонкая обёртка над libv2ray (Xray-core, собранный через gomobile). */
+/** Тонкая обёртка над xraycore.aar: своя сборка официального Xray-core (каталог xraycore/). */
 object XrayCore {
     private const val TAG = "XrayCore"
     @Volatile private var initialized = false
@@ -24,38 +23,21 @@ object XrayCore {
     fun init(context: Context) {
         if (initialized) return
         go.Seq.setContext(context.applicationContext)
-        Libv2ray.initCoreEnv(context.filesDir.absolutePath, "")
+        Xraycore.setup(context.filesDir.absolutePath)
         initialized = true
         AppLog.i(TAG, "Ядро: ${version()}")
     }
 
-    /**
-     * StartLoop записывает номер TUN-дескриптора в общую переменную окружения,
-     * поэтому запуски ядер (основного и временных для теста скорости) не должны пересекаться.
-     */
-    val startLock = Any()
-
     /** Запустить ядро без TUN (для теста скорости). */
-    fun startIsolated(c: CoreController, config: String) {
-        synchronized(startLock) { c.startLoop(config, 0) }
-    }
+    fun startIsolated(c: Core, config: String) = c.start(config, 0)
 
-    fun version(): String = runCatching { Libv2ray.checkVersionX() }.getOrDefault("?")
+    fun version(): String = runCatching { Xraycore.version() }.getOrDefault("?")
 
-    fun newController(onStatus: (String) -> Unit): CoreController =
-        Libv2ray.newCoreController(object : CoreCallbackHandler {
-            override fun startup(): Long = 0
-            override fun shutdown(): Long = 0
-            override fun onEmitStatus(code: Long, msg: String?): Long {
-                AppLog.i("Xray", "статус $code: $msg")
-                msg?.let(onStatus)
-                return 0
-            }
-        })
+    fun newCore(): Core = Xraycore.newCore()
 
     /** Задержка через сервер в мс, -1 — сервер не отвечает. */
     suspend fun measure(p: Profile, url: String): Long = withContext(Dispatchers.IO) {
-        runCatching { Libv2ray.measureOutboundDelay(XrayConfig.forTest(p), url) }
+        runCatching { Xraycore.measureDelay(XrayConfig.forTest(p), url) }
             .getOrElse { AppLog.w(TAG, "Проверка «${p.name}»: ${it.message}"); -1L }
             .let { if (it <= 0) -1L else it }
             .also { Stats.recordPing(p.id, it) }
