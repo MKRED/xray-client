@@ -102,6 +102,7 @@ object Icons {
     val Chart = icon("chart", "M4 20v-8", "M10 20v-14", "M16 20v-5", "M22 20v-11", "M2 20h20")
     val Filter = icon("filter", "M3 5h18l-7 8v6l-4 -2v-4z")
     val Target = icon("target", "M4 12a8 8 0 1 0 16 0a8 8 0 1 0 -16 0", "M9 12a3 3 0 1 0 6 0a3 3 0 1 0 -6 0")
+    val Home = icon("home", "M5 12l-2 0l9 -9l9 9l-2 0", "M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2 -2v-7", "M9 21v-6a2 2 0 0 1 2 -2h2a2 2 0 0 1 2 2v6")
     val Globe = icon("globe", "M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0", "M3 12h18", "M12 3a14 14 0 0 1 0 18", "M12 3a14 14 0 0 0 0 18")
     val Back = icon("back", "M15 6l-6 6l6 6")
     val Pencil = icon("pencil", "M4 20h4l11 -11l-4 -4l-11 11z")

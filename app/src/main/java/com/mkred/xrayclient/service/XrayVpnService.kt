@@ -16,6 +16,7 @@ import android.os.ParcelFileDescriptor
 import androidx.core.content.ContextCompat
 import com.mkred.xrayclient.R
 import com.mkred.xrayclient.core.AutoCheck
+import com.mkred.xrayclient.core.LocalNet
 import com.mkred.xrayclient.core.Net
 import com.mkred.xrayclient.core.NetworkState
 import com.mkred.xrayclient.core.ServerSelector
@@ -185,14 +186,38 @@ class XrayVpnService : VpnService() {
         .setSession(getString(R.string.app_name))
         .setMtu(XrayConfig.MTU)
         .addAddress("10.10.14.1", 30)
-        .addRoute("0.0.0.0", 0)
         .addAddress("fd00:10:10:14::1", 126)
-        .addRoute("::", 0)
+        .applyRoutes()
         .addDnsServer("1.1.1.1")
         .addDnsServer("8.8.8.8")
         .applySplitTunneling()
         .apply { if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) setMetered(false) }
         .establish()
+
+    /**
+     * Весь трафик в туннель; с «Локальной сетью мимо VPN» — кроме частных адресов,
+     * чтобы роутер, принтер, NAS и телевизоры были доступны напрямую и не обрывались
+     * при переключении сервера.
+     */
+    private fun Builder.applyRoutes(): Builder {
+        if (!AppStore.data.value.bypassLan) {
+            addRoute("0.0.0.0", 0)
+            addRoute("::", 0)
+            return this
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            addRoute("0.0.0.0", 0)
+            addRoute("::", 0)
+            (LocalNet.V4 + LocalNet.V6).map(LocalNet::parse).forEach {
+                excludeRoute(android.net.IpPrefix(it.address, it.prefix))
+            }
+        } else {
+            (LocalNet.complement(LocalNet.V4, 32) + LocalNet.complement(LocalNet.V6, 128))
+                .forEach { addRoute(it.address, it.prefix) }
+        }
+        AppLog.i(TAG, "Локальная сеть — мимо VPN")
+        return this
+    }
 
     /**
      * Какие приложения идут через VPN. Само приложение (и ядро Xray внутри него)

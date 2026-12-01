@@ -135,6 +135,19 @@ fun SettingsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
                 ) { page = SettingsPage.RU }
                 RowDivider()
                 SettingsRow(
+                    Icons.Home, IconTone.BLUE, "Локальная сеть мимо VPN",
+                    if (data.bypassLan) "Роутер, принтер, NAS и ТВ — напрямую" else "Выключено: всё идёт через VPN",
+                    trailing = {
+                        androidx.compose.material3.Switch(
+                            checked = data.bypassLan,
+                            onCheckedChange = { vm.setBypassLan(it) },
+                            modifier = Modifier.focusProperties { canFocus = false },
+                            colors = androidx.compose.material3.SwitchDefaults.colors(checkedTrackColor = C.Accent, checkedThumbColor = C.Bg),
+                        )
+                    },
+                ) { vm.setBypassLan(!data.bypassLan) }
+                RowDivider()
+                SettingsRow(
                     Icons.Bolt, IconTone.BLUE, "Блокировать QUIC",
                     if (data.blockQuic) "Видео и сайты идут по TCP — ровнее через VPN" else "QUIC разрешён",
                     trailing = {

@@ -187,6 +187,7 @@ object AppStore {
         put("logLevel", d.logLevel)
         put("bypassRu", d.bypassRu)
         put("blockQuic", d.blockQuic)
+        put("bypassLan", d.bypassLan)
         put("metric", d.metric.name)
         put("speedTestMb", d.speedTestMb)
         put("sweep", d.sweep)
@@ -248,6 +249,7 @@ object AppStore {
             logLevel = o.optString("logLevel").ifEmpty { defaults.logLevel },
             bypassRu = o.optBoolean("bypassRu", false),
             blockQuic = o.optBoolean("blockQuic", true),
+            bypassLan = o.optBoolean("bypassLan", false),
             metric = runCatching { Metric.valueOf(o.optString("metric")) }.getOrDefault(Metric.LATENCY),
             speedTestMb = o.optInt("speedTestMb", 5),
             sweep = o.optBoolean("sweep", false),

@@ -114,6 +114,12 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         XrayVpnService.reload(app)
     }
 
+    fun setBypassLan(on: Boolean) {
+        AppLog.i("Settings", "Локальная сеть мимо VPN: $on")
+        AppStore.update { it.copy(bypassLan = on) }
+        XrayVpnService.retunnel(app)
+    }
+
     // ---- российские сайты напрямую ----
 
     val geoUpdating = MutableStateFlow(false)
