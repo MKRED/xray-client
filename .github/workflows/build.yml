@@ -11,14 +11,48 @@ permissions:
   contents: write
 
 env:
-  # Версия Xray-core для Android (релизы 2dust/AndroidLibXrayLite)
-  LIBXRAY_TAG: v26.11.9
+  # Своё ядро (каталог xraycore/) собирается только когда меняется его код или этот ключ.
+  # Версия Xray-core задаётся в xraycore/go.mod.
+  CORE_BUILD: v1-api26-arm64-arm
 
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+
+      # Ядро собирается до setup-android: gomobile берёт NDK и платформу Android,
+      # которые уже установлены на раннере GitHub.
+      - name: Xray core cache
+        id: core-cache
+        uses: actions/cache@v4
+        with:
+          path: app/libs/xraycore.aar
+          key: xraycore-${{ env.CORE_BUILD }}-${{ hashFiles('xraycore/go.mod', 'xraycore/go.sum', 'xraycore/*.go') }}
+
+      - name: Setup Go
+        if: steps.core-cache.outputs.cache-hit != 'true'
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: xraycore/go.mod
+          cache-dependency-path: xraycore/go.sum
+
+      - name: Build Xray core (xraycore.aar)
+        if: steps.core-cache.outputs.cache-hit != 'true'
+        working-directory: xraycore
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          go test ./...
+          go install tool
+          export PATH="$(go env GOPATH)/bin:$PATH"
+          gomobile init
+          mkdir -p ../app/libs
+          gomobile bind -v -target android/arm64,android/arm -androidapi 26 \
+            -trimpath -ldflags '-s -w -buildid=' -o ../app/libs/xraycore.aar .
+          rm -f ../app/libs/xraycore-sources.jar
+
+      - name: List app/libs
+        run: ls -la app/libs
 
       - name: Setup Java
         uses: actions/setup-java@v6.1.0
@@ -32,14 +66,6 @@ jobs:
           log-accepted-android-sdk-licenses: false
           cmdline-tools-version: '14742923'
           packages: 'platforms;android-37.0 build-tools;37.0.0 platform-tools'
-
-      - name: Download Xray core (libv2ray.aar)
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          mkdir -p app/libs
-          gh release download "$LIBXRAY_TAG" -R 2dust/AndroidLibXrayLite -p libv2ray.aar -D app/libs
-          ls -la app/libs
 
       - name: Russian routing rules (assets)
         run: |

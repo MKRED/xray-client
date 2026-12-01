@@ -108,7 +108,7 @@ object SpeedTest {
     suspend fun measure(p: Profile, size: Long, onProgress: (Long, Float) -> Unit = { _, _ -> }): Float =
         withContext(Dispatchers.IO) {
             val port = Net.freePort()
-            val controller = XrayCore.newController { }
+            val controller = XrayCore.newCore()
             try {
                 XrayCore.startIsolated(controller, XrayConfig.forSpeedTest(p, port))
                 waitPort(port)
@@ -120,7 +120,7 @@ object SpeedTest {
                 AppLog.w(TAG, "«${p.name}»: ${e.message}")
                 0f
             } finally {
-                runCatching { controller.stopLoop() }
+                runCatching { controller.stop() }
             }
         }
 

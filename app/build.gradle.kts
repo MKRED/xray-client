@@ -78,7 +78,7 @@ android {
 }
 
 dependencies {
-    // libv2ray.aar (Xray-core) скачивается в CI в app/libs
+    // xraycore.aar (своя сборка Xray-core из каталога xraycore/) собирается в CI в app/libs
     implementation(fileTree(mapOf("dir" to "libs", "include" to listOf("*.aar", "*.jar"))))
 
     implementation(libs.androidx.core.ktx)

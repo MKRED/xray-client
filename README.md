@@ -42,7 +42,7 @@
 ```
 app/src/main/java/com/mkred/xrayclient/
 ├── App.kt       запуск по этапам (сбой одного этапа не роняет приложение)
-├── core/        LinkParser, XrayConfig, XrayCore (libv2ray), ServerSelector, Blocks,
+├── core/        LinkParser, XrayConfig, XrayCore (xraycore.aar), ServerSelector, Blocks,
 │                Quality, SpeedTest, AutoCheck, Net, NetworkState, GeoRules
 ├── data/        Models, AppStore (data.json), Stats (stats.json), Subscriptions, InstalledApps
 ├── service/     XrayVpnService (VpnService + TUN → Xray), VpnState, QsTileService
@@ -51,7 +51,7 @@ app/src/main/java/com/mkred/xrayclient/
 └── ui/          Главная, Серверы, Источники, Статистика, Настройки и их компоненты
 ```
 
-- Ядро — [AndroidLibXrayLite](https://github.com/2dust/AndroidLibXrayLite). CI скачивает `libv2ray.aar`, версия задаётся в `LIBXRAY_TAG` в `.github/workflows/build.yml`.
+- Ядро — официальный [Xray-core](https://github.com/XTLS/Xray-core) без изменений с нашей обвязкой на Go в каталоге `xraycore/` (та же версия, что в Windows-клиенте). CI собирает из неё `app/libs/xraycore.aar` через gomobile и кэширует: пересборка только при изменении `xraycore/` или ключа `CORE_BUILD` в `.github/workflows/build.yml`. Версия Xray-core задаётся в `xraycore/go.mod`.
 - Дескриптор TUN передаётся прямо во встроенный `tun`-вход Xray, tun2socks не нужен.
 - Само приложение исключено из туннеля. Его запросы (подписки, обновления, автопроверка) идут через локальный HTTP-прокси ядра на `127.0.0.1` со случайным портом, логином и паролем, которые создаются при каждом запуске. Если VPN выключен или прокси недоступен — напрямую.
 - Базы для обхода РФ — урезанные `geoip.dat` / `geosite.dat` из [runetfreedom/russia-v2ray-rules-dat](https://github.com/runetfreedom/russia-v2ray-rules-dat) (`scripts/trim_geo.py`). Workflow `rules.yml` ежедневно обновляет их в пре-релизе `rules`.
