@@ -4,7 +4,6 @@ package xraycore
 
 import (
 	"errors"
-	"fmt"
 	"strconv"
 	"sync"
 	"time"
@@ -43,7 +42,9 @@ func setUidFinder(f UidFinder) {
 		}
 		uid := cachedUid(f, network, srcIP, srcPort, dstIP, dstPort)
 		if uid < 0 {
-			return 0, "", "", fmt.Errorf("uid не найден: %s %s:%d → %s:%d", network, srcIP, srcPort, dstIP, dstPort)
+			// Так система отвечает на свои запросы (DNS и т. п.): это не ошибка, и ядро
+			// не пишет её в лог. Соединение просто не подходит ни под один маршрут.
+			return 0, "", "", xnet.ErrNotLocal
 		}
 		return 0, strconv.Itoa(int(uid)), "", nil
 	})
