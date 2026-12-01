@@ -191,6 +191,8 @@ data class AppData(
     val sweepLastCount: Int = 0,
     /** Российские сайты — напрямую, мимо VPN. */
     val bypassRu: Boolean = false,
+    /** Локальная сеть (частные адреса) — мимо VPN-интерфейса. */
+    val bypassLan: Boolean = false,
     /** Блокировать QUIC (UDP 443): приложения переходят на TCP, видео через туннель идёт ровнее. */
     val blockQuic: Boolean = true,
     /** Когда базы ru-geoip/ru-geosite обновлялись из сети (0 — встроенные в APK). */
