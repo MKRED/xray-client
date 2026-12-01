@@ -580,7 +580,13 @@ class XrayVpnService : VpnService() {
                 val seconds = ((now - lastQuery + 500) / 1000).toInt().coerceIn(1, 60)
                 lastQuery = now
                 val (down, up) = queryTraffic()
-                Stats.addTraffic(down, up, current?.id, current?.name, seconds)
+                if (routing) {
+                    // Маршруты идут через несколько серверов сразу — раскладываем по каждому
+                    Stats.addTraffic(down, up, null, null, seconds)
+                    Stats.addServers(routeTicks(), seconds)
+                } else {
+                    Stats.addTraffic(down, up, current?.id, current?.name, seconds)
+                }
                 // Автопроверка и обход считают по секундам — раскладываем среднее
                 val d1 = down / seconds
                 val u1 = up / seconds
@@ -593,6 +599,28 @@ class XrayVpnService : VpnService() {
                     lastSave = now
                 }
             }
+        }
+    }
+
+    // Трафик серверов с прошлого опроса — для статистики маршрутов (тег s-… → ↑, ↓)
+    private val tickTraffic = HashMap<String, Pair<Long, Long>>()
+    private var tagIndex: Pair<List<Profile>, Map<String, Profile>> = emptyList<Profile>() to emptyMap()
+
+    /** Серверы маршрутов за прошедший опрос: трафик по тегам и какие из них сейчас стоят на маршрутах. */
+    private fun routeTicks(): List<Stats.ServerTick> {
+        // Маршруты меняются под lock в другом потоке — при гонке просто пропускаем секунду
+        val targets = runCatching { routeTargets.values.filterNotNull() }.getOrElse { return emptyList() }
+        val servers = AppStore.usable.value + targets
+        // Тег — SHA-1 конфига сервера: считаем заново, только когда сменился список серверов
+        val byTag = tagIndex.takeIf { it.first == servers }?.second
+            ?: servers.associateBy { XrayConfig.serverTag(it) }.also { tagIndex = servers to it }
+        val activeIds = targets.map { it.id }.toSet()
+        val active = byTag.filterValues { it.id in activeIds }.keys
+        val traffic = synchronized(coreLock) { HashMap(tickTraffic).also { tickTraffic.clear() } }
+        return (active + traffic.keys).mapNotNull { tag ->
+            val p = byTag[tag] ?: return@mapNotNull null
+            val t = traffic[tag] ?: (0L to 0L)
+            Stats.ServerTick(p.id, p.name, t.second, t.first, tag in active)
         }
     }
 
@@ -613,6 +641,10 @@ class XrayVpnService : VpnService() {
             if (parts.size != 3 || !parts[0].startsWith("s-")) return@forEach
             val v = parts[2].toLongOrNull() ?: return@forEach
             if (parts[1] == "downlink") down += v else if (parts[1] == "uplink") up += v
+            if (routing) {
+                val cur = tickTraffic[parts[0]] ?: (0L to 0L)
+                tickTraffic[parts[0]] = if (parts[1] == "uplink") cur.first + v to cur.second else cur.first to cur.second + v
+            }
         }
         down to up
     }

@@ -149,8 +149,39 @@ object Stats {
         if (ts - lastFlush >= FLUSH_MS) flushPending()
     }
 
+    /** Сервер маршрута за секунды опроса: [active] — на нём сейчас маршрут (копится время). */
+    class ServerTick(val id: String, val name: String, val down: Long, val up: Long, val active: Boolean)
+
+    // Маршруты: несколько серверов сразу — у каждого свои время и трафик
+    private val pServers = HashMap<String, LongArray>()
+    private var pServersHour = 0L
+
+    /**
+     * Режим «Маршруты»: трафик — тому серверу, через который он реально прошёл, время —
+     * каждому серверу, на котором сейчас стоит маршрут. Общий трафик, график и итог за день
+     * считает [addTraffic] (с serverId = null).
+     */
+    fun addServers(ticks: List<ServerTick>, seconds: Int, ts: Long = System.currentTimeMillis()): Unit = synchronized(lock) {
+        val hour = ts / 3_600_000L * 3_600_000L
+        if (hour != pServersHour) flushServers()
+        pServersHour = hour
+        val n = seconds.coerceAtLeast(1)
+        ticks.forEach { t ->
+            names[t.id] = t.name
+            val a = pServers.getOrPut(t.id) { LongArray(3) }
+            if (t.active) a[0] += n.toLong()
+            a[1] += t.down; a[2] += t.up
+        }
+    }
+
+    private fun flushServers() {
+        pServers.forEach { (id, a) -> if (a[0] > 0 || a[1] > 0 || a[2] > 0) addUsage(id, a[0].toInt(), a[1], a[2], pServersHour) }
+        pServers.clear()
+    }
+
     /** Перенести накопленное в списки (вызывать под [lock]). */
     private fun flushPending() {
+        flushServers()
         lastFlush = System.currentTimeMillis()
         val id = pId
         if (id != null && pSeconds > 0) addUsage(id, pSeconds, pDown, pUp, pHour)
@@ -218,7 +249,7 @@ object Stats {
         synchronized(lock) {
             _daily.value = emptyMap(); _pings.value = emptyMap(); _buckets.value = emptyList()
             _switches.value = emptyList(); _session.value = Traffic(); _speed.value = emptyList()
-            _usage.value = emptyList(); names.clear(); _speeds.value = emptyMap()
+            _usage.value = emptyList(); names.clear(); _speeds.value = emptyMap(); pServers.clear()
             pSeconds = 0; pDown = 0; pUp = 0; pDayDown = 0; pDayUp = 0
         }
         save()
