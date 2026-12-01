@@ -32,7 +32,9 @@ func MeasureDelay(config, url string) (int64, error) {
 	keep := cfg.App[:0]
 	for _, a := range cfg.App {
 		switch a.Type {
-		case "xray.app.proxyman.OutboundConfig", "xray.app.dispatcher.Config", "xray.app.log.Config":
+		// Без xray.app.log.Config: обработчик лога в Xray общий на процесс, и временное
+		// ядро с «loglevel: none» выключало бы лог основного ядра до его перезапуска.
+		case "xray.app.proxyman.OutboundConfig", "xray.app.dispatcher.Config":
 			keep = append(keep, a)
 		}
 	}

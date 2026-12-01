@@ -604,7 +604,8 @@ class XrayVpnService : VpnService() {
         runCatching { c.queryTraffic() }.getOrDefault("").split(';').forEach { entry ->
             val parts = entry.split(',')
             // Для сводки в логе маршрутов: сколько ушло через каждый исходящий, включая direct
-            if (routing && parts.size == 3) parts[2].toLongOrNull()?.let { v ->
+            // (петли lo-… не считаем — их трафик уже посчитан на сервере)
+            if (routing && parts.size == 3 && !parts[0].startsWith("lo-")) parts[2].toLongOrNull()?.let { v ->
                 val cur = tagTraffic[parts[0]] ?: (0L to 0L)
                 tagTraffic[parts[0]] = if (parts[1] == "uplink") cur.first + v to cur.second else cur.first to cur.second + v
             }

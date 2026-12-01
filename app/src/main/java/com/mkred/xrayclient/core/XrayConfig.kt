@@ -90,12 +90,25 @@ object XrayConfig {
             servers.distinctBy { serverTag(it) }.forEach { put(outbound(it, serverTag(it))) }
             put(JSONObject().put("tag", "direct").put("protocol", "freedom"))
             put(JSONObject().put("tag", "block").put("protocol", "blackhole"))
+            // Маршруты: TCP идёт к балансировщику через петлю, где домен снова распознаётся —
+            // уже с заменой адреса. Так сервер получает имя сайта и сам выбирает IPv4 или IPv6,
+            // как в остальных режимах, а не IPv6-адрес, который может быть ему недоступен.
+            routeBalancers(routes).forEach { b ->
+                put(JSONObject().apply {
+                    put("tag", LOOP_PREFIX + b)
+                    put("protocol", "loopback")
+                    put("settings", JSONObject().apply {
+                        put("inboundTag", VIA_PREFIX + b)
+                        put("sniffing", sniffing().apply { put("destOverride", JSONArray(listOf("http", "tls"))) })
+                    })
+                })
+            }
         })
         put("routing", JSONObject().apply {
             // Для правил по IP домен нужно разрешить; без обхода РФ это не требуется
             put("domainStrategy", if (bypassRu) "IPIfNonMatch" else "AsIs")
             put("balancers", JSONArray().apply {
-                (listOf(BALANCER) + (if (routes != null) listOf(REST) else emptyList()) + routes?.uids?.keys.orEmpty().map(::routeTag)).forEach { tag ->
+                (listOf(BALANCER) + routeBalancers(routes)).forEach { tag ->
                     put(JSONObject().apply {
                         put("tag", tag)
                         put("selector", JSONArray(listOf(SERVER_PREFIX)))
@@ -109,6 +122,14 @@ object XrayConfig {
                     put("inboundTag", JSONArray(listOf("app-local")))
                     put("balancerTag", BALANCER)
                 })
+                // Вторая половина петли маршрутов: вернувшееся соединение — на балансировщик
+                routeBalancers(routes).forEach { b ->
+                    put(JSONObject().apply {
+                        put("type", "field")
+                        put("inboundTag", JSONArray(listOf(VIA_PREFIX + b)))
+                        put("balancerTag", b)
+                    })
+                }
                 // QUIC (UDP 443) внутри VLESS поверх TCP работает плохо: два контроля перегрузки
                 // мешают друг другу. Блокируем — YouTube и браузеры сами переходят на TCP.
                 // Стоит до правил обхода РФ, иначе заблокированные в РФ сайты ушли бы в туннель раньше.
@@ -129,22 +150,26 @@ object XrayConfig {
                     // иначе общее правило обхода РФ перехватило бы трафик приложений маршрутов
                     routes.uids.filterValues { it.isNotEmpty() }.forEach { (id, uids) ->
                         val process = JSONArray(uids.map(Int::toString))
-                        if (bypassRu) ruRules(routeTag(id)).forEach { put(it.put("process", process)) }
-                        put(JSONObject().apply {
+                        if (bypassRu) ruRules(routeTag(id)).flatMap(::viaLoop).forEach { put(it.put("process", process)) }
+                        viaLoop(JSONObject().apply {
                             put("type", "field")
                             put("process", process)
-                            put("network", "tcp,udp")
                             put("balancerTag", routeTag(id))
-                        })
+                        }).forEach { put(it) }
                     }
-                    if (bypassRu) ruRules(REST).forEach { put(it) }
+                    if (bypassRu) ruRules(REST).flatMap(::viaLoop).forEach { put(it) }
+                    // Всё остальное — как «Остальные»
+                    viaLoop(JSONObject().apply {
+                        put("type", "field")
+                        put("balancerTag", REST)
+                    }).forEach { put(it) }
                 }
                 // Всё остальное — на выбранный сервер. Без этого правила ушло бы
                 // в первый исходящий списка, а не в текущий сервер.
-                put(JSONObject().apply {
+                if (routes == null) put(JSONObject().apply {
                     put("type", "field")
                     put("network", "tcp,udp")
-                    put("balancerTag", if (routes != null) REST else BALANCER)
+                    put("balancerTag", BALANCER)
                 })
             })
         })
@@ -177,6 +202,28 @@ object XrayConfig {
             rule("domain", listOf(site("category-ru"), site("tld-ru"), site("ru-available-only-inside")), "direct"),
             rule("ip", listOf("ext:${GeoRules.IP_FILE}:ru"), "direct"),
         )
+    }
+
+    private const val LOOP_PREFIX = "lo-"
+    private const val VIA_PREFIX = "via-"
+
+    /** Балансировщики маршрутов: «остальные» и по одному на маршрут. */
+    private fun routeBalancers(routes: Routes?): List<String> =
+        if (routes == null) emptyList() else listOf(REST) + routes.uids.keys.map(::routeTag)
+
+    /**
+     * Правило на балансировщик маршрута → два: TCP через петлю (там домен подставляется
+     * вместо IP), UDP прямо на балансировщик. Правила без балансировщика (напрямую) — как есть.
+     */
+    private fun viaLoop(rule: JSONObject): List<JSONObject> {
+        val b = rule.optString("balancerTag").ifEmpty { return listOf(rule) }
+        val tcp = JSONObject(rule.toString()).apply {
+            remove("balancerTag")
+            put("network", "tcp")
+            put("outboundTag", LOOP_PREFIX + b)
+        }
+        val udp = JSONObject(rule.toString()).put("network", "udp")
+        return listOf(tcp, udp)
     }
 
     /** Локальная сеть — напрямую. */
