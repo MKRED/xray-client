@@ -1,23 +1,33 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Иконка «Два пути»: два пути сходятся в X — переключение сервера без разрыва соединений -->
+<!-- Пути из cmd/xray-client/res/appicon.svg Windows-клиента (viewBox 256), масштаб 0.3: -->
+<!-- плитка 240 → 72dp видимой части, знак целиком в безопасной зоне 66dp. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
     <group
-        android:translateX="30"
-        android:translateY="30"
-        android:scaleX="2"
-        android:scaleY="2">
+        android:translateX="15.6"
+        android:translateY="15.6"
+        android:scaleX="0.3"
+        android:scaleY="0.3">
         <path
-            android:pathData="M12,3v9"
-            android:strokeWidth="2"
-            android:strokeColor="#FF3DDC84"
+            android:pathData="M66,66C120,66 136,190 190,190"
+            android:strokeWidth="24"
+            android:strokeColor="#FF0F1115"
             android:strokeLineCap="round" />
         <path
-            android:pathData="M6.3,7.3a8,8 0,1 0,11.4 0"
-            android:strokeWidth="2"
-            android:strokeColor="#FF3DDC84"
+            android:pathData="M66,190C120,190 136,66 190,66"
+            android:strokeWidth="24"
+            android:strokeColor="#FF0F1115"
+            android:strokeAlpha="0.55"
             android:strokeLineCap="round" />
+        <path
+            android:pathData="M50,66a16,16 0,1 0,32 0a16,16 0,1 0,-32 0z"
+            android:fillColor="#FF0F1115" />
+        <path
+            android:pathData="M174,190a16,16 0,1 0,32 0a16,16 0,1 0,-32 0z"
+            android:fillColor="#FF0F1115" />
     </group>
 </vector>
