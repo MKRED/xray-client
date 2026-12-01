@@ -9,6 +9,7 @@ import android.net.VpnService
 import android.os.Build
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
+import com.mkred.xrayclient.R
 import com.mkred.xrayclient.log.AppLog
 import com.mkred.xrayclient.ui.MainActivity
 import kotlinx.coroutines.CoroutineScope
@@ -72,7 +73,7 @@ class QsTileService : TileService() {
             VpnStatus.CONNECTING -> Tile.STATE_ACTIVE
             VpnStatus.DISCONNECTED -> Tile.STATE_INACTIVE
         }
-        tile.label = "Xray VPN"
+        tile.label = getString(R.string.app_name)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             tile.subtitle = when (s.status) {
                 VpnStatus.CONNECTED -> s.profileName ?: "Подключено"
