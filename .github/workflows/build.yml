@@ -13,7 +13,7 @@ permissions:
 env:
   # Своё ядро (каталог xraycore/) собирается только когда меняется его код или этот ключ.
   # Версия Xray-core задаётся в xraycore/go.mod.
-  CORE_BUILD: v1-api26-arm64-arm
+  CORE_BUILD: v2-api26-arm64-arm
 
 jobs:
   build:
@@ -47,8 +47,9 @@ jobs:
           export PATH="$(go env GOPATH)/bin:$PATH"
           gomobile init
           mkdir -p ../app/libs
+          # -checklinkname=0: зависимость wlynxg/anet (сетевые интерфейсы на Android) ссылается на внутренности net
           gomobile bind -v -target android/arm64,android/arm -androidapi 26 \
-            -trimpath -ldflags '-s -w -buildid=' -o ../app/libs/xraycore.aar .
+            -trimpath -ldflags '-s -w -buildid= -checklinkname=0' -o ../app/libs/xraycore.aar .
           rm -f ../app/libs/xraycore-sources.jar
 
       - name: List app/libs
