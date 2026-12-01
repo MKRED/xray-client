@@ -19,6 +19,18 @@ data class AppInfo(
 /** Список установленных приложений, которым нужен интернет. */
 object InstalledApps {
     private val icons = ConcurrentHashMap<String, Bitmap>()
+    private val labels = ConcurrentHashMap<String, String>()
+
+    /** Последний загруженный список: экраны показывают его сразу, пока грузится свежий. */
+    @Volatile var cached: List<AppInfo>? = null
+        private set
+
+    /** Название приложения; для удалённого — имя пакета. */
+    suspend fun label(context: Context, pkg: String): String = labels[pkg] ?: withContext(Dispatchers.IO) {
+        runCatching { context.packageManager.let { pm -> pm.getApplicationInfo(pkg, 0).loadLabel(pm).toString() } }
+            .getOrDefault(pkg)
+            .also { labels[pkg] = it }
+    }
 
     suspend fun load(context: Context): List<AppInfo> = withContext(Dispatchers.IO) {
         val pm = context.packageManager
@@ -38,6 +50,7 @@ object InstalledApps {
             }
             .sortedBy { it.label.lowercase() }
             .toList()
+            .also { list -> cached = list; list.forEach { labels[it.pkg] = it.label } }
     }
 
     suspend fun icon(context: Context, pkg: String): Bitmap? = icons[pkg] ?: withContext(Dispatchers.IO) {

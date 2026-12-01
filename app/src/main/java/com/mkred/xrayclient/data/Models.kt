@@ -58,7 +58,34 @@ enum class SelectionMode {
 
     /** Только выбранный вручную. */
     MANUAL,
+
+    /** Маршруты: у каждой группы приложений свои блоки серверов (Android 10+). */
+    ROUTES,
 }
+
+/** Что делать с приложениями маршрута, если ни один его сервер не работает. */
+enum class RouteFallback {
+    /** Без интернета: ничего не уходит мимо VPN. */
+    BLOCK,
+
+    /** Напрямую, мимо VPN. */
+    DIRECT,
+}
+
+/**
+ * Маршрут: группа приложений со своими блоками серверов. Блоки проверяются сверху вниз,
+ * как в «Приоритете», но без «Любой рабочий» в конце: если рабочих нет — [fallback].
+ * Одно приложение — только в одном маршруте.
+ */
+data class AppRoute(
+    val id: String,
+    val name: String,
+    /** Цвет полоски, ARGB. */
+    val color: Long,
+    val apps: List<String> = emptyList(),
+    val blocks: List<PriorityBlock> = emptyList(),
+    val fallback: RouteFallback = RouteFallback.BLOCK,
+)
 
 /**
  * Один сервер. Хранится как исходная ссылка (vless://…), а поля ниже
@@ -166,6 +193,10 @@ data class AppData(
     val splitMode: SplitMode = SplitMode.ALL,
     /** Пакеты приложений для раздельного туннелирования. */
     val splitApps: Set<String> = emptySet(),
+    /** Маршруты режима «Маршруты» по порядку. */
+    val routes: List<AppRoute> = emptyList(),
+    /** Приложения без маршрута: null — напрямую, иначе как в маршруте с этим id. */
+    val restRouteId: String? = null,
     /** Метрика: задержка или качество (скорость + пинг + стабильность). */
     val metric: Metric = Metric.LATENCY,
     /** Шкалы качества: полный балл за скорость от, Мбит/с. */

@@ -53,7 +53,7 @@ fun ServersScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
     val priorityMode = data.mode == SelectionMode.PRIORITY
 
     Column(modifier.fillMaxSize().padding(horizontal = 20.dp)) {
-        Text("Серверы", fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 20.dp, bottom = 12.dp))
+        Text("Режим", fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 20.dp, bottom = 12.dp))
 
         ModeSwitch(data.mode, vm::setMode, quality = data.metric == com.mkred.xrayclient.data.Metric.QUALITY)
 
@@ -68,6 +68,7 @@ fun ServersScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
                     SelectionMode.FASTEST ->
                         if (data.metric == com.mkred.xrayclient.data.Metric.QUALITY) "Выбирается сервер с лучшим качеством"
                         else "Выбирается самый быстрый"
+                    SelectionMode.ROUTES -> "У каждой группы приложений свои серверы. Приложения без маршрута идут как выбрано внизу."
                 },
                 fontSize = 13.sp, color = C.Muted, modifier = Modifier.weight(1f),
             )
@@ -77,7 +78,9 @@ fun ServersScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
             }
         }
 
-        if (priorityMode) {
+        if (data.mode == SelectionMode.ROUTES) {
+            RoutesList(vm, Modifier.weight(1f))
+        } else if (priorityMode) {
             PriorityBlocksList(vm, Modifier.weight(1f))
         } else LazyColumn(
             Modifier.weight(1f),
@@ -152,8 +155,11 @@ fun ModeSwitch(mode: SelectionMode, onChange: (SelectionMode) -> Unit, quality: 
             SelectionMode.FASTEST to if (quality) "Лучший" else "Быстрый",
             SelectionMode.PRIORITY to "Приоритет",
             SelectionMode.MANUAL to "Вручную",
+            SelectionMode.ROUTES to "Маршруты",
         ).forEach { (m, label) ->
             val sel = m == mode
+            // Маршрутам нужен Android 10+: на старых версиях кнопка видна, но приглушена (подсказку покажет onChange)
+            val available = m != SelectionMode.ROUTES || com.mkred.xrayclient.core.AppUids.supported
             Box(
                 Modifier
                     .weight(1f)
@@ -163,7 +169,11 @@ fun ModeSwitch(mode: SelectionMode, onChange: (SelectionMode) -> Unit, quality: 
                     .clickable(role = Role.Tab) { onChange(m) },
                 contentAlignment = Alignment.Center,
             ) {
-                Text(label, fontSize = 13.sp, fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal, color = if (sel) C.Text else C.Muted)
+                Text(
+                    label, fontSize = 12.sp, maxLines = 1, softWrap = false,
+                    fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal,
+                    color = if (sel) C.Text else if (available) C.Muted else C.Border,
+                )
             }
         }
     }

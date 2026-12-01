@@ -89,7 +89,7 @@ object AutoCheck {
                 delay(1000)
                 val d = AppStore.data.value
                 val enabled = d.autoCheck && d.metric == Metric.QUALITY
-                if (!enabled || d.mode == SelectionMode.MANUAL || SpeedTest.run.value != null) {
+                if (!enabled || d.mode == SelectionMode.MANUAL || d.mode == SelectionMode.ROUTES || SpeedTest.run.value != null) {
                     if (!enabled) _status.value = null
                     continue
                 }

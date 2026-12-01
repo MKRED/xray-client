@@ -12,6 +12,8 @@ data class VpnState(
     val profileName: String? = null,
     val connectedAt: Long = 0,
     val message: String? = null,
+    /** Режим «Маршруты»: id маршрута → id его сервера, null — рабочих серверов нет. */
+    val routeServers: Map<String, String?> = emptyMap(),
 )
 
 /** Общее состояние VPN: сервис пишет, интерфейс читает. */

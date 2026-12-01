@@ -327,7 +327,11 @@ private fun serversWord(n: Int): String {
 // ---- E2: выбор типа ----
 
 @Composable
-private fun AddBlockDialog(onPick: (BlockType) -> Unit, onClose: () -> Unit) {
+fun AddBlockDialog(
+    onPick: (BlockType) -> Unit,
+    onClose: () -> Unit,
+    hint: String = "Добавится в конец, перед «Любой рабочий». Потом его можно переместить.",
+) {
     val items = listOf(
         Triple(BlockType.SUB_KEYWORDS, "Из одной подписки — только серверы, в названии которых есть нужные слова", Icons.Filter),
         Triple(BlockType.SUBSCRIPTION, "Все включённые серверы подписки", Icons.Link),
@@ -351,7 +355,7 @@ private fun AddBlockDialog(onPick: (BlockType) -> Unit, onClose: () -> Unit) {
             ) {
                 Box(Modifier.align(Alignment.CenterHorizontally).size(40.dp, 4.dp).clip(RoundedCornerShape(50)).background(C.Border))
                 Text("Новый блок", fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                Text("Добавится в конец, перед «Любой рабочий». Потом его можно переместить.", fontSize = 13.sp, color = C.Muted)
+                Text(hint, fontSize = 13.sp, color = C.Muted)
                 items.forEach { (type, desc, icon) ->
                     Row(
                         Modifier
@@ -382,7 +386,14 @@ private fun AddBlockDialog(onPick: (BlockType) -> Unit, onClose: () -> Unit) {
 // ---- E3: настройка блока ----
 
 @Composable
-private fun BlockEditorDialog(vm: MainViewModel, initial: PriorityBlock, isNew: Boolean, onClose: () -> Unit) {
+fun BlockEditorDialog(
+    vm: MainViewModel,
+    initial: PriorityBlock,
+    isNew: Boolean,
+    onClose: () -> Unit,
+    onSave: (PriorityBlock) -> Unit = vm::saveBlock,
+    onDelete: (String) -> Unit = vm::deleteBlock,
+) {
     val data by vm.data.collectAsStateWithLifecycle()
     val usable by vm.usable.collectAsStateWithLifecycle()
     val all by vm.profiles.collectAsStateWithLifecycle()
@@ -406,7 +417,7 @@ private fun BlockEditorDialog(vm: MainViewModel, initial: PriorityBlock, isNew: 
                     Text(b.type.title.uppercase(), fontSize = 10.sp, color = C.AccentText, fontWeight = FontWeight.SemiBold, maxLines = 1)
                     Text(if (isNew) "Новый блок" else "Настройка блока", fontSize = 17.sp, fontWeight = FontWeight.Bold)
                 }
-                TextButton(onClick = { vm.saveBlock(b); onClose() }, enabled = valid) {
+                TextButton(onClick = { onSave(b); onClose() }, enabled = valid) {
                     Text("Сохранить", color = if (valid) C.AccentText else C.Muted)
                 }
             }
@@ -536,7 +547,7 @@ private fun BlockEditorDialog(vm: MainViewModel, initial: PriorityBlock, isNew: 
 
                 if (!isNew) {
                     OutlinedButton(
-                        onClick = { vm.deleteBlock(b.id); onClose() },
+                        onClick = { onDelete(b.id); onClose() },
                         modifier = Modifier.fillMaxWidth().height(48.dp),
                         shape = RoundedCornerShape(14.dp),
                         border = BorderStroke(1.dp, Color(0xFF4A2A2A)),
@@ -579,7 +590,7 @@ private fun SubscriptionPicker(data: AppData, selected: String?, onSelect: (Stri
 }
 
 @Composable
-private fun ChoiceChip(text: String, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
+fun ChoiceChip(text: String, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
     Box(
         modifier
             .height(40.dp)

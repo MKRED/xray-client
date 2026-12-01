@@ -36,7 +36,7 @@ private data class Tab(val title: String, val icon: ImageVector)
 
 private val tabs = listOf(
     Tab("Главная", Icons.Power),
-    Tab("Серверы", Icons.Servers),
+    Tab("Режим", Icons.Servers),
     Tab("Источники", Icons.Link),
     Tab("Статистика", Icons.Chart),
     Tab("Настройки", Icons.Settings),

@@ -8,6 +8,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.mkred.xrayclient.core.XrayCore
 import com.mkred.xrayclient.data.AppStore
+import com.mkred.xrayclient.data.AppRoute
 import com.mkred.xrayclient.data.PriorityBlock
 import com.mkred.xrayclient.data.SelectionMode
 import com.mkred.xrayclient.data.SplitMode
@@ -46,6 +47,11 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
 
 
     fun setMode(mode: SelectionMode) {
+        if (mode == SelectionMode.ROUTES && !com.mkred.xrayclient.core.AppUids.supported) {
+            message.value = "Маршруты работают на Android 10 и новее"
+            return
+        }
+        if (data.value.mode == mode) return
         AppLog.i("Settings", "Режим выбора: $mode")
         AppStore.update { it.copy(mode = mode) }
         XrayVpnService.reselect(app)
@@ -318,6 +324,61 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
                 if (!silent && it == null) message.value = "У вас последняя версия"
             }
             .onFailure { if (!silent) message.value = "Не удалось проверить: ${it.message}" }
+    }
+
+    // ---- маршруты ----
+
+    /**
+     * Сохранить маршрут. Служба делает ровно то, что нужно: смена приложений — новый
+     * VPN-интерфейс, смена блоков — перепроверка, название и цвет — ничего.
+     */
+    fun saveRoute(r: AppRoute) {
+        val old = data.value.routes.firstOrNull { it.id == r.id }
+        if (old == r) return
+        AppStore.saveRoute(r)
+        if (data.value.mode != SelectionMode.ROUTES) return
+        when {
+            old == null -> XrayVpnService.reselect(app)
+            old.apps.toSet() != r.apps.toSet() -> {
+                AppLog.i("Settings", "Маршрут «${r.name}»: приложений ${r.apps.size}")
+                XrayVpnService.retunnel(app)
+            }
+            old.blocks != r.blocks || old.fallback != r.fallback -> {
+                AppLog.i("Settings", "Маршрут «${r.name}»: блоков ${r.blocks.size}, при сбое ${r.fallback}")
+                XrayVpnService.reselect(app)
+            }
+        }
+    }
+
+    /** Новый маршрут: следующий цвет и блок «Вся подписка», чтобы он сразу работал. */
+    fun newRoute(): AppRoute {
+        val d = data.value
+        val n = d.routes.size
+        val r = AppRoute(
+            id = java.util.UUID.randomUUID().toString().take(8),
+            name = "Маршрут ${n + 1}",
+            color = ROUTE_COLORS[n % ROUTE_COLORS.size],
+            blocks = d.subscriptions.firstOrNull()?.let { s ->
+                listOf(PriorityBlock(id = java.util.UUID.randomUUID().toString().take(8), type = com.mkred.xrayclient.data.BlockType.SUBSCRIPTION, subscriptionId = s.id))
+            }.orEmpty(),
+        )
+        AppLog.i("Settings", "Новый маршрут")
+        saveRoute(r)
+        return r
+    }
+
+    fun deleteRoute(id: String) {
+        AppLog.i("Settings", "Маршрут удалён")
+        AppStore.deleteRoute(id)
+        if (data.value.mode == SelectionMode.ROUTES) XrayVpnService.retunnel(app)
+    }
+
+    /** Приложения без маршрута: null — напрямую, иначе как в маршруте. */
+    fun setRestRoute(id: String?) {
+        if (data.value.restRouteId == id) return
+        AppLog.i("Settings", "Остальные приложения: ${if (id == null) "напрямую" else "как маршрут"}")
+        AppStore.setRestRoute(id)
+        if (data.value.mode == SelectionMode.ROUTES) XrayVpnService.retunnel(app)
     }
 
     // ---- раздельное туннелирование ----
