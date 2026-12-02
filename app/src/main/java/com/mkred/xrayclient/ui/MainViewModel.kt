@@ -350,7 +350,10 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Новый маршрут: следующий цвет и блок «Вся подписка», чтобы он сразу работал. */
+    /**
+     * Новый маршрут: следующий цвет, без приложений и без блоков — заготовленные блоки
+     * всё равно приходилось удалять. Пока блоков нет, маршрут работает по запасному варианту.
+     */
     fun newRoute(): AppRoute {
         val d = data.value
         val n = d.routes.size
@@ -358,9 +361,6 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
             id = java.util.UUID.randomUUID().toString().take(8),
             name = "Маршрут ${n + 1}",
             color = ROUTE_COLORS[n % ROUTE_COLORS.size],
-            blocks = d.subscriptions.firstOrNull()?.let { s ->
-                listOf(PriorityBlock(id = java.util.UUID.randomUUID().toString().take(8), type = com.mkred.xrayclient.data.BlockType.SUBSCRIPTION, subscriptionId = s.id))
-            }.orEmpty(),
         )
         AppLog.i("Settings", "Новый маршрут")
         saveRoute(r)

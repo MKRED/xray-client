@@ -766,7 +766,8 @@ class XrayVpnService : VpnService() {
                         }?.let { AppLog.i(TAG, "Соединения по приложениям: $it") }
                         trafficSummary()?.let { AppLog.i(TAG, "Трафик по серверам: $it") }
                         // Маршрут без серверов ждёт не дольше минуты; иначе — как обычно
-                        val down = routeTargets.values.any { it == null }
+                        // Маршрут без блоков не «упал» — он сознательно идёт по запасному варианту
+                        val down = AppStore.data.value.routes.any { it.blocks.isNotEmpty() && routeTargets[it.id] == null }
                         if (now - lastFull >= (if (down) minOf(fullEvery, 60_000L) else fullEvery)) {
                             lastFull = now
                             reselect()

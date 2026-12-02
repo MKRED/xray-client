@@ -259,13 +259,6 @@ fun RoutesList(vm: MainViewModel, modifier: Modifier) {
                 }
             }
         }
-        item(key = "hint") {
-            Text(
-                "Приложение может быть только в одном маршруте. Блоки серверов проверяются сверху вниз, как в «Приоритете». " +
-                    "Определять приложение по соединению Android умеет с 10-й версии.",
-                fontSize = 12.sp, color = C.Muted, modifier = Modifier.padding(bottom = 12.dp),
-            )
-        }
     }
 
     editing?.let { id -> RouteEditorDialog(vm, id, onClose = { editing = null }) }
@@ -441,7 +434,7 @@ private fun RouteEditorDialog(vm: MainViewModel, routeId: String, onClose: () ->
                 } ?: -1
                 if (r.blocks.isEmpty()) {
                     Text(
-                        "Добавьте хотя бы один блок. Без серверов приложения маршрута сразу идут по запасному варианту ниже.",
+                        "Блоков нет — работает запасной вариант ниже.",
                         fontSize = 13.sp, color = C.Warn,
                     )
                 }
