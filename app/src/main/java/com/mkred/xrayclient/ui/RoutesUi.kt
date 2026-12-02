@@ -441,7 +441,7 @@ private fun RouteEditorDialog(vm: MainViewModel, routeId: String, onClose: () ->
                 } ?: -1
                 if (r.blocks.isEmpty()) {
                     Text(
-                        "Блоков пока нет — приложения маршрута идут по запасному варианту ниже. Добавьте блок, чтобы пустить их через VPN.",
+                        "Блоков нет — работает запасной вариант ниже.",
                         fontSize = 13.sp, color = C.Warn,
                     )
                 }
