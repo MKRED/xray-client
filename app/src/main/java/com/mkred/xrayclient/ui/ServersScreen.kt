@@ -68,7 +68,7 @@ fun ServersScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
                     SelectionMode.FASTEST ->
                         if (data.metric == com.mkred.xrayclient.data.Metric.QUALITY) "Выбирается сервер с лучшим качеством"
                         else "Выбирается самый быстрый"
-                    SelectionMode.ROUTES -> "У каждой группы приложений свои серверы. Приложения без маршрута идут как выбрано внизу."
+                    SelectionMode.ROUTES -> "У каждого маршрута свои серверы"
                 },
                 fontSize = 13.sp, color = C.Muted, modifier = Modifier.weight(1f),
             )
