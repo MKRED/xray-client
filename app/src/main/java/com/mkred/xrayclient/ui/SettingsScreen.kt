@@ -635,13 +635,31 @@ fun SettingsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
             val r = update
             if (r != null) {
                 Text("Доступна версия ${r.tag}", fontSize = 13.sp, color = C.AccentText)
-                UpdateAction(progress, onInstall = { vm.installUpdate() })
+                UpdateAction(progress, onInstall = { vm.installUpdate() }, onCancel = { vm.cancelUpdate() })
             } else {
                 OutlinedButton(onClick = { vm.checkUpdate() }, enabled = !checking) {
                     Text(if (checking) "Проверяю…" else "Проверить обновления", color = C.Text)
                 }
             }
         }
+        SettingsGroup {
+            SettingsRow(
+                Icons.Shield, IconTone.BLUE, "Скачивать обновления через VPN",
+                if (data.updateViaVpn) "Через текущий сервер, когда VPN включён" else "Напрямую, мимо VPN",
+                trailing = {
+                    androidx.compose.material3.Switch(
+                        checked = data.updateViaVpn,
+                        onCheckedChange = { vm.setUpdateViaVpn(it) },
+                        modifier = Modifier.focusProperties { canFocus = false },
+                        colors = androidx.compose.material3.SwitchDefaults.colors(checkedTrackColor = C.Accent, checkedThumbColor = C.Bg),
+                    )
+                },
+            ) { vm.setUpdateViaVpn(!data.updateViaVpn) }
+        }
+        Text(
+            "Обновления проверяются при запуске приложения, а ставятся только по кнопке. Когда VPN выключен, скачиваются напрямую.",
+            fontSize = 12.sp, color = C.Muted, modifier = Modifier.padding(horizontal = 4.dp),
+        )
                 }
             }
             Box(Modifier.height(16.dp))
