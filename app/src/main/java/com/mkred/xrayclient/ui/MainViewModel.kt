@@ -123,11 +123,7 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     fun setBypassLan(on: Boolean) {
         AppLog.i("Settings", "Локальная сеть мимо VPN: $on")
         AppStore.update { it.copy(bypassLan = on) }
-        // Маршруты VPN-интерфейса Android задаёт только при его создании. Чтобы не рвать
-        // открытые соединения, переключатель вступает в силу при следующем подключении.
-        if (vpn.value.status != com.mkred.xrayclient.service.VpnStatus.DISCONNECTED) {
-            message.value = "Применится при следующем подключении VPN"
-        }
+        XrayVpnService.retunnel(app)
     }
 
     // ---- российские сайты напрямую ----
