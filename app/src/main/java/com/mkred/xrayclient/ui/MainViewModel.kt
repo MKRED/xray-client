@@ -143,7 +143,7 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         com.mkred.xrayclient.core.GeoRules.update(app)
             .onSuccess {
                 if (!silent) message.value = "Базы обновлены"
-                if (data.value.bypassRu) XrayVpnService.reload(app)
+                if (data.value.bypassRu) XrayVpnService.reloadGeo(app)
             }
             .onFailure { if (!silent) message.value = "Не удалось обновить базы: ${it.message}" }
         geoUpdating.value = false

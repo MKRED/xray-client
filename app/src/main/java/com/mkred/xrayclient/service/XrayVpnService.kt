@@ -66,6 +66,7 @@ class XrayVpnService : VpnService() {
         private const val ACTION_RESELECT = "reselect"
         private const val ACTION_RETUNNEL = "retunnel"
         private const val ACTION_RELOAD = "reload"
+        private const val ACTION_GEO = "geo"
         private const val CHANNEL = "vpn"
         private const val NOTIFICATION_ID = 1
 
@@ -82,9 +83,14 @@ class XrayVpnService : VpnService() {
             if (VpnStateHolder.state.value.status == VpnStatus.CONNECTED) send(ctx, ACTION_RETUNNEL)
         }
 
-        /** Перезапустить ядро на том же сервере (изменились правила маршрутизации). */
+        /** Изменились правила маршрутизации (QUIC, обход РФ): заменить их в работающем ядре. */
         fun reload(ctx: Context) {
             if (VpnStateHolder.state.value.status == VpnStatus.CONNECTED) send(ctx, ACTION_RELOAD)
+        }
+
+        /** Скачаны свежие базы обхода РФ: перечитать их в действующих правилах. */
+        fun reloadGeo(ctx: Context) {
+            if (VpnStateHolder.state.value.status == VpnStatus.CONNECTED) send(ctx, ACTION_GEO)
         }
 
         private fun send(ctx: Context, action: String) {
@@ -124,6 +130,7 @@ class XrayVpnService : VpnService() {
             ACTION_RESELECT -> scope.launch { reselect("изменены настройки") }
             ACTION_RETUNNEL -> scope.launch { retunnel() }
             ACTION_RELOAD -> scope.launch { reloadCore() }
+            ACTION_GEO -> scope.launch { reloadGeo() }
             // ACTION_START, а также запуск системой («Постоянная VPN»)
             else -> {
                 startForegroundCompat(getString(R.string.app_name), "Подключение…")
@@ -313,9 +320,37 @@ class XrayVpnService : VpnService() {
         if (tun == null) return@withLock
         if (modeChanged()) return@withLock rebuild()
         if (!routing && current == null) return@withLock
+        if (rulesLive()) return@withLock
         AppLog.i(TAG, "Перезапуск ядра (изменились правила маршрутизации)")
         stopCore()
         startCore(current)
+    }
+
+    /**
+     * QUIC и обход РФ: правила заменяются в работающем ядре, интерфейс и открытые
+     * соединения не трогаются. false — не вышло, нужен перезапуск ядра. Вызывать под [lock].
+     */
+    private fun rulesLive(): Boolean = synchronized(coreLock) {
+        val c = controller ?: return false
+        if (!c.isRunning) return false
+        val d = AppStore.data.value
+        val plan = if (routing) XrayConfig.Routes(d.routes.associate { r -> r.id to AppUids.uids(this, r.apps) }) else null
+        runCatching { c.setRouting(XrayConfig.routing(d.bypassRu, d.blockQuic, plan).toString()) }
+            .onSuccess { AppLog.i(TAG, "Правила изменены без перезапуска ядра, открытые соединения сохранены") }
+            .onFailure { AppLog.w(TAG, "Правила на ходу не применились (${it.message}), перезапуск ядра") }
+            .isSuccess
+    }
+
+    /** Свежие базы обхода РФ перечитываются в действующих правилах; не вышло — перезапуск ядра. */
+    private suspend fun reloadGeo() = lock.withLock {
+        if (tun == null) return@withLock
+        runCatching { xraycore.Xraycore.reloadGeo() }
+            .onSuccess { AppLog.i(TAG, "Базы обхода РФ перечитаны без перезапуска ядра") }
+            .onFailure {
+                AppLog.w(TAG, "Базы не перечитались на ходу (${it.message}), перезапуск ядра")
+                stopCore()
+                startCore(current)
+            }
     }
 
     /** Новый интерфейс с текущими настройками приложений; ядро перезапускается на том же сервере. */
