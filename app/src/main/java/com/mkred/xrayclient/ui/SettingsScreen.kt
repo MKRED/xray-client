@@ -725,7 +725,8 @@ private fun SettingsRow(
             else Text(badgeText ?: "", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = tone.fg)
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(title, fontSize = 15.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            // Длинные заголовки («Скачивать обновления через VPN») переносятся, а не обрезаются
+            Text(title, fontSize = 15.sp, lineHeight = 19.sp, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
             Text(subtitle, fontSize = 12.sp, color = C.Muted, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
         }
         if (badge) Text(
