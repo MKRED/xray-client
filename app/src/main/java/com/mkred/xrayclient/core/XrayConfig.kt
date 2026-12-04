@@ -2,6 +2,7 @@ package com.mkred.xrayclient.core
 
 import com.mkred.xrayclient.data.Profile
 import com.mkred.xrayclient.data.Protocol
+import com.mkred.xrayclient.data.SplitMode
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -27,6 +28,16 @@ object XrayConfig {
 
     /** Правила режима «Маршруты»: [uids] — приложения каждого маршрута по порядку (id маршрута → uid). */
     class Routes(val uids: Map<String, List<Int>>)
+
+    /**
+     * «Приложения через VPN» правилами ядра (Android 10+): в туннеле все приложения, а куда
+     * пойдёт соединение — на сервер или напрямую — ядро решает по uid. Так список приложений
+     * меняется на ходу, без нового VPN-интерфейса и без обрыва соединений.
+     */
+    class Apps(val mode: SplitMode, val uids: List<Int>)
+
+    /** DNS-серверы VPN-интерфейса: их запросы идут через VPN, чьи бы они ни были. */
+    val DNS = listOf("1.1.1.1", "8.8.8.8")
 
     /**
      * Тег исходящего сервера. Зависит от всех параметров подключения, поэтому
@@ -57,6 +68,7 @@ object XrayConfig {
         bypassRu: Boolean = false,
         blockQuic: Boolean = false,
         routes: Routes? = null,
+        apps: Apps? = null,
     ): String = JSONObject().apply {
         put("log", JSONObject().apply {
             // «Обычный» уровень приложения: от ядра только предупреждения и ошибки.
@@ -76,7 +88,7 @@ object XrayConfig {
             })
             // В маршрутах приложение ищется по адресу соединения, поэтому адрес назначения
             // остаётся IP, а распознанный домен используется только для правил
-            put("sniffing", sniffing().apply { if (routes != null) put("routeOnly", true) })
+            put("sniffing", sniffing().apply { if (routes != null || apps != null) put("routeOnly", true) })
         }).apply {
             if (localPort != null) put(JSONObject().apply {
                 put("tag", "app-local")
@@ -93,91 +105,14 @@ object XrayConfig {
             // Маршруты: TCP идёт к балансировщику через петлю, где домен снова распознаётся —
             // уже с заменой адреса. Так сервер получает имя сайта и сам выбирает IPv4 или IPv6,
             // как в остальных режимах, а не IPv6-адрес, который может быть ему недоступен.
-            routeBalancers(routes).forEach { b ->
-                put(JSONObject().apply {
-                    put("tag", LOOP_PREFIX + b)
-                    put("protocol", "loopback")
-                    put("settings", JSONObject().apply {
-                        put("inboundTag", VIA_PREFIX + b)
-                        put("sniffing", sniffing().apply { put("destOverride", JSONArray(listOf("http", "tls"))) })
-                    })
-                })
-            }
+            loopOutbounds(routes, apps).forEach { put(it) }
         })
-        put("routing", JSONObject().apply {
-            // Для правил по IP домен нужно разрешить; без обхода РФ это не требуется
-            put("domainStrategy", if (bypassRu) "IPIfNonMatch" else "AsIs")
-            put("balancers", JSONArray().apply {
-                (listOf(BALANCER) + routeBalancers(routes)).forEach { tag ->
-                    put(JSONObject().apply {
-                        put("tag", tag)
-                        put("selector", JSONArray(listOf(SERVER_PREFIX)))
-                    })
-                }
-            })
-            put("rules", JSONArray().apply {
-                // Запросы самого приложения (обновления, подписки) — всегда через туннель
-                put(JSONObject().apply {
-                    put("type", "field")
-                    put("inboundTag", JSONArray(listOf("app-local")))
-                    put("balancerTag", BALANCER)
-                })
-                // Вторая половина петли маршрутов: вернувшееся соединение — на балансировщик
-                routeBalancers(routes).forEach { b ->
-                    put(JSONObject().apply {
-                        put("type", "field")
-                        put("inboundTag", JSONArray(listOf(VIA_PREFIX + b)))
-                        put("balancerTag", b)
-                    })
-                }
-                // QUIC (UDP 443) внутри VLESS поверх TCP работает плохо: два контроля перегрузки
-                // мешают друг другу. Блокируем — YouTube и браузеры сами переходят на TCP.
-                // Стоит до правил обхода РФ, иначе заблокированные в РФ сайты ушли бы в туннель раньше.
-                if (blockQuic) put(JSONObject().apply {
-                    put("type", "field")
-                    put("inboundTag", JSONArray(listOf("tun")))
-                    put("network", "udp")
-                    put("port", "443")
-                    put("outboundTag", "block")
-                })
-                if (routes == null) {
-                    if (bypassRu) ruRules().forEach { put(it) }
-                    put(lanRule())
-                } else {
-                    // Локальная сеть — до правил маршрутов: напрямую для всех и без поиска приложения
-                    put(lanRule())
-                    // Сначала все правила маршрутов (с условием по приложению), потом общие:
-                    // иначе общее правило обхода РФ перехватило бы трафик приложений маршрутов
-                    routes.uids.filterValues { it.isNotEmpty() }.forEach { (id, uids) ->
-                        val process = JSONArray(uids.map(Int::toString))
-                        if (bypassRu) ruRules(routeTag(id)).flatMap(::viaLoop).forEach { put(it.put("process", process)) }
-                        viaLoop(JSONObject().apply {
-                            put("type", "field")
-                            put("process", process)
-                            put("balancerTag", routeTag(id))
-                        }).forEach { put(it) }
-                    }
-                    if (bypassRu) ruRules(REST).flatMap(::viaLoop).forEach { put(it) }
-                    // Всё остальное — как «Остальные»
-                    viaLoop(JSONObject().apply {
-                        put("type", "field")
-                        put("balancerTag", REST)
-                    }).forEach { put(it) }
-                }
-                // Всё остальное — на выбранный сервер. Без этого правила ушло бы
-                // в первый исходящий списка, а не в текущий сервер.
-                if (routes == null) put(JSONObject().apply {
-                    put("type", "field")
-                    put("network", "tcp,udp")
-                    put("balancerTag", BALANCER)
-                })
-            })
-        })
+        put("routing", routing(bypassRu, blockQuic, routes, apps))
         // Счётчики трафика по исходящим — для статистики
         put("stats", JSONObject())
         put("policy", JSONObject().apply {
             put("levels", JSONObject().put("8", JSONObject().apply {
-                put("handshake", 4); put("connIdle", 300); put("uplinkOnly", 1); put("downlinkOnly", 1)
+                put("handshake", 4); put("connIdle", CONN_IDLE_SEC); put("uplinkOnly", 1); put("downlinkOnly", 1)
             }))
             put("system", JSONObject().apply {
                 put("statsOutboundUplink", true)
@@ -185,6 +120,138 @@ object XrayConfig {
             })
         })
     }.toString()
+
+    /**
+     * Сколько ядро держит соединение без трафика, с. Как в Windows-клиенте: тихий SSH и
+     * другие долгие соединения не должны закрываться через 5 минут простоя.
+     */
+    const val CONN_IDLE_SEC = 7200
+
+    /** Исходящие-петли балансировщиков (TCP возвращается в ядро, где домен снова распознаётся). */
+    fun loopOutbounds(routes: Routes?, apps: Apps?): List<JSONObject> = loopBalancers(routes, apps).map { b ->
+        JSONObject().apply {
+            put("tag", LOOP_PREFIX + b)
+            put("protocol", "loopback")
+            put("settings", JSONObject().apply {
+                put("inboundTag", VIA_PREFIX + b)
+                put("sniffing", sniffing().apply { put("destOverride", JSONArray(listOf("http", "tls"))) })
+            })
+        }
+    }
+
+    /**
+     * Раздел routing: балансировщики и правила. Тот же раздел отдаётся работающему ядру при
+     * смене настроек — правила меняются на ходу, открытые соединения остаются как были.
+     */
+    fun routing(bypassRu: Boolean, blockQuic: Boolean, routes: Routes?, apps: Apps?): JSONObject = JSONObject().apply {
+        val byUid = routes != null || apps != null
+        // Для правил по IP домен нужно разрешить; без обхода РФ это не требуется
+        put("domainStrategy", if (bypassRu) "IPIfNonMatch" else "AsIs")
+        put("balancers", JSONArray().apply {
+            (listOf(BALANCER) + routeBalancers(routes, apps)).distinct().forEach { tag ->
+                put(JSONObject().apply {
+                    put("tag", tag)
+                    put("selector", JSONArray(listOf(SERVER_PREFIX)))
+                })
+            }
+        })
+        put("rules", JSONArray().apply {
+            // Запросы самого приложения (обновления, подписки) — всегда через туннель
+            put(JSONObject().apply {
+                put("type", "field")
+                put("inboundTag", JSONArray(listOf("app-local")))
+                put("balancerTag", BALANCER)
+            })
+            // Вторая половина петли: вернувшееся соединение — на свой балансировщик
+            loopBalancers(routes, apps).forEach { b ->
+                put(JSONObject().apply {
+                    put("type", "field")
+                    put("inboundTag", JSONArray(listOf(VIA_PREFIX + b)))
+                    put("balancerTag", b)
+                })
+            }
+            // QUIC (UDP 443) внутри VLESS поверх TCP работает плохо: два контроля перегрузки
+            // мешают друг другу. Блокируем — YouTube и браузеры сами переходят на TCP.
+            // Стоит до правил обхода РФ, иначе заблокированные в РФ сайты ушли бы в туннель раньше.
+            if (blockQuic) put(JSONObject().apply {
+                put("type", "field")
+                put("inboundTag", JSONArray(listOf("tun")))
+                put("network", "udp")
+                put("port", "443")
+                put("outboundTag", "block")
+            })
+            if (!byUid) {
+                if (bypassRu) ruRules().forEach { put(it) }
+                put(lanRule())
+                // Всё остальное — на выбранный сервер. Без этого правила ушло бы
+                // в первый исходящий списка, а не в текущий сервер.
+                put(JSONObject().apply {
+                    put("type", "field")
+                    put("network", "tcp,udp")
+                    put("balancerTag", BALANCER)
+                })
+                return@apply
+            }
+            // Локальная сеть — до правил по приложениям: напрямую для всех и без поиска приложения
+            put(lanRule())
+            // DNS интерфейса — через VPN: запросы идут от системы, приложение по ним не определить
+            viaLoop(JSONObject().apply {
+                put("type", "field")
+                put("ip", JSONArray(DNS))
+                put("port", "53")
+                put("balancerTag", BALANCER)
+            }).forEach { put(it) }
+            if (routes != null) routeRules(routes, bypassRu).forEach { put(it) }
+            else appRules(apps!!, bypassRu).forEach { put(it) }
+        })
+    }
+
+    /** Маршруты: сначала все правила маршрутов (с условием по приложению), потом «Остальные». */
+    private fun routeRules(routes: Routes, bypassRu: Boolean): List<JSONObject> = buildList {
+        // Иначе общее правило обхода РФ перехватило бы трафик приложений маршрутов
+        routes.uids.filterValues { it.isNotEmpty() }.forEach { (id, uids) ->
+            val process = JSONArray(uids.map(Int::toString))
+            if (bypassRu) ruRules(routeTag(id)).flatMap(::viaLoop).forEach { add(it.put("process", process)) }
+            addAll(viaLoop(JSONObject().apply {
+                put("type", "field")
+                put("process", process)
+                put("balancerTag", routeTag(id))
+            }))
+        }
+        if (bypassRu) addAll(ruRules(REST).flatMap(::viaLoop))
+        // Всё остальное — как «Остальные»
+        addAll(viaLoop(JSONObject().apply {
+            put("type", "field")
+            put("balancerTag", REST)
+        }))
+    }
+
+    /** «Приложения через VPN» по uid: выбранные — на сервер или напрямую, остальные — наоборот. */
+    private fun appRules(apps: Apps, bypassRu: Boolean): List<JSONObject> = buildList {
+        val process = JSONArray(apps.uids.map(Int::toString))
+        fun all() = JSONObject().apply {
+            put("type", "field")
+            put("network", "tcp,udp")
+        }
+        fun ru() = if (bypassRu) ruRules().flatMap(::viaLoop) else emptyList()
+        when {
+            // Пустой список «только выбранные» — как раньше: через VPN идут все
+            apps.mode == SplitMode.ALL || apps.uids.isEmpty() -> {
+                addAll(ru())
+                addAll(viaLoop(all().put("balancerTag", BALANCER)))
+            }
+            apps.mode == SplitMode.ONLY_SELECTED -> {
+                ru().forEach { add(it.put("process", process)) }
+                addAll(viaLoop(all().put("process", process).put("balancerTag", BALANCER)))
+                add(all().put("outboundTag", "direct"))
+            }
+            else -> {
+                add(all().put("process", process).put("outboundTag", "direct"))
+                addAll(ru())
+                addAll(viaLoop(all().put("balancerTag", BALANCER)))
+            }
+        }
+    }
 
     /**
      * Российские сайты напрямую. Порядок важен: сначала заблокированные в РФ
@@ -207,9 +274,19 @@ object XrayConfig {
     private const val LOOP_PREFIX = "lo-"
     private const val VIA_PREFIX = "via-"
 
-    /** Балансировщики маршрутов: «остальные» и по одному на маршрут. */
-    private fun routeBalancers(routes: Routes?): List<String> =
-        if (routes == null) emptyList() else listOf(REST) + routes.uids.keys.map(::routeTag)
+    /**
+     * Балансировщики сверх [BALANCER]: при правилах по uid «остальные» есть всегда (так режим
+     * меняется на ходу), плюс по одному на маршрут.
+     */
+    private fun routeBalancers(routes: Routes?, apps: Apps?): List<String> =
+        if (routes == null && apps == null) emptyList() else listOf(REST) + routes?.uids?.keys.orEmpty().map(::routeTag)
+
+    /**
+     * Балансировщики с петлёй. При правилах по uid вход TUN оставляет адресом IP (routeOnly),
+     * а петля возвращает серверу имя сайта — так он сам выбирает IPv4 или IPv6.
+     */
+    private fun loopBalancers(routes: Routes?, apps: Apps?): List<String> =
+        if (routes == null && apps == null) emptyList() else listOf(BALANCER) + routeBalancers(routes, apps)
 
     /**
      * Правило на балансировщик маршрута → два: TCP через петлю (там домен подставляется

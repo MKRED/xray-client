@@ -97,6 +97,11 @@ func (c *Core) RemoveOutbound(tag string) error {
 	return manager(inst).RemoveHandler(context.Background(), tag)
 }
 
+func router(inst *core.Instance) routing.Router {
+	r, _ := inst.GetFeature(routing.RouterType()).(routing.Router)
+	return r
+}
+
 func manager(inst *core.Instance) outbound.Manager {
 	return inst.GetFeature(outbound.ManagerType()).(outbound.Manager)
 }

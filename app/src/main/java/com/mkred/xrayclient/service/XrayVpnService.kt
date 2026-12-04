@@ -66,6 +66,7 @@ class XrayVpnService : VpnService() {
         private const val ACTION_RESELECT = "reselect"
         private const val ACTION_RETUNNEL = "retunnel"
         private const val ACTION_RELOAD = "reload"
+        private const val ACTION_GEO = "geo"
         private const val CHANNEL = "vpn"
         private const val NOTIFICATION_ID = 1
 
@@ -77,14 +78,22 @@ class XrayVpnService : VpnService() {
             if (VpnStateHolder.state.value.status != VpnStatus.DISCONNECTED) send(ctx, ACTION_RESELECT)
         }
 
-        /** Пересоздать VPN-интерфейс (после смены списка приложений), не отключаясь. */
+        /**
+         * Применить список приложений, маршруты или режим. На Android 10+ это правила ядра
+         * на ходу; на старых — новый VPN-интерфейс и перезапуск ядра.
+         */
         fun retunnel(ctx: Context) {
             if (VpnStateHolder.state.value.status == VpnStatus.CONNECTED) send(ctx, ACTION_RETUNNEL)
         }
 
-        /** Перезапустить ядро на том же сервере (изменились правила маршрутизации). */
+        /** Изменились правила маршрутизации (QUIC, обход РФ): заменить их в работающем ядре. */
         fun reload(ctx: Context) {
             if (VpnStateHolder.state.value.status == VpnStatus.CONNECTED) send(ctx, ACTION_RELOAD)
+        }
+
+        /** Скачаны свежие базы обхода РФ: перечитать их в действующих правилах. */
+        fun reloadGeo(ctx: Context) {
+            if (VpnStateHolder.state.value.status == VpnStatus.CONNECTED) send(ctx, ACTION_GEO)
         }
 
         private fun send(ctx: Context, action: String) {
@@ -124,6 +133,7 @@ class XrayVpnService : VpnService() {
             ACTION_RESELECT -> scope.launch { reselect("изменены настройки") }
             ACTION_RETUNNEL -> scope.launch { retunnel() }
             ACTION_RELOAD -> scope.launch { reloadCore() }
+            ACTION_GEO -> scope.launch { reloadGeo() }
             // ACTION_START, а также запуск системой («Постоянная VPN»)
             else -> {
                 startForegroundCompat(getString(R.string.app_name), "Подключение…")
@@ -251,7 +261,13 @@ class XrayVpnService : VpnService() {
      */
     private fun Builder.applySplitTunneling(): Builder {
         val d = AppStore.data.value
-        if (d.mode == SelectionMode.ROUTES && AppUids.supported) return applyRouteApps()
+        if (AppUids.supported) {
+            // Android 10+: в туннеле все приложения, кому куда — решают правила ядра по uid.
+            // Тогда список приложений и маршруты меняются на ходу, без нового интерфейса.
+            addDisallowedApplication(packageName)
+            AppLog.i(TAG, "Через VPN-интерфейс все приложения, выбор по приложениям — в ядре")
+            return this
+        }
         val apps = d.splitApps - packageName
         when (d.splitMode) {
             SplitMode.ONLY_SELECTED -> {
@@ -284,46 +300,101 @@ class XrayVpnService : VpnService() {
         return this
     }
 
-    /**
-     * Маршруты: в туннель идут только приложения маршрутов, если «Остальные» — напрямую;
-     * иначе все. Какое приложение куда — решает ядро по правилам с uid.
-     */
-    private fun Builder.applyRouteApps(): Builder {
-        val d = AppStore.data.value
-        if (d.routes.any { it.id == d.restRouteId }) {
-            addDisallowedApplication(packageName)
-            AppLog.i(TAG, "Маршруты: через VPN все приложения, остальные — как «${d.routes.first { it.id == d.restRouteId }.name}»")
-            return this
-        }
-        var added = 0
-        (d.routes.flatMap { it.apps }.distinct() - packageName).forEach { pkg ->
-            runCatching { addAllowedApplication(pkg); added++ }
-                .onFailure { AppLog.w(TAG, "Приложение не найдено: $pkg") }
-        }
-        if (added == 0) {
-            AppLog.w(TAG, "В маршрутах нет приложений — туннель пропускает всё напрямую")
-            addDisallowedApplication(packageName)
-        } else {
-            AppLog.i(TAG, "Маршруты: через VPN приложений $added, остальные — напрямую")
-        }
-        return this
-    }
-
+    /** QUIC, обход РФ: правила заменяются в работающем ядре; не вышло — перезапуск ядра. */
     private suspend fun reloadCore() = lock.withLock {
         if (tun == null) return@withLock
-        if (modeChanged()) return@withLock rebuild()
+        if (modeChanged()) return@withLock reconfigure()
         if (!routing && current == null) return@withLock
+        if (applyLive()) return@withLock
         AppLog.i(TAG, "Перезапуск ядра (изменились правила маршрутизации)")
         stopCore()
         startCore(current)
     }
 
-    /** Новый интерфейс с текущими настройками приложений; ядро перезапускается на том же сервере. */
+    private suspend fun reloadGeo() = lock.withLock {
+        if (tun == null) return@withLock
+        runCatching { xraycore.Xraycore.reloadGeo() }
+            .onSuccess { AppLog.i(TAG, "Базы обхода РФ перечитаны без перезапуска ядра") }
+            .onFailure {
+                AppLog.w(TAG, "Базы не перечитались на ходу (${it.message}), перезапуск ядра")
+                stopCore()
+                startCore(current)
+            }
+    }
+
+    /** Изменились приложения или маршруты. */
     private suspend fun retunnel() = lock.withLock {
         if (tun == null) return@withLock
-        AppLog.i(TAG, "Пересоздание VPN-интерфейса (изменились приложения)")
+        reconfigure()
+    }
+
+    /** Применить режим, приложения и маршруты: на ходу, а если нельзя — новый интерфейс. Вызывать под [lock]. */
+    private suspend fun reconfigure() {
+        if (applyLive()) return
+        AppLog.i(TAG, "Пересоздание VPN-интерфейса (изменились приложения или режим)")
         rebuild()
     }
+
+    /**
+     * Правила для текущих настроек. На Android 10+ приложения выбираются в ядре по uid
+     * ([XrayConfig.Apps] или [XrayConfig.Routes]), на старых — самим VPN-интерфейсом.
+     */
+    private fun plan(d: com.mkred.xrayclient.data.AppData): Pair<XrayConfig.Routes?, XrayConfig.Apps?> = when {
+        !AppUids.supported -> null to null
+        d.mode == SelectionMode.ROUTES -> XrayConfig.Routes(d.routes.associate { r -> r.id to AppUids.uids(this, r.apps) }) to null
+        else -> null to XrayConfig.Apps(d.splitMode, AppUids.uids(this, (d.splitApps - packageName).toList()))
+    }
+
+    /**
+     * Смена режима, приложений, маршрутов, QUIC или обхода РФ без перезапуска ядра:
+     * правила заменяются в работающем ядре, VPN-интерфейс остаётся прежним, открытые
+     * соединения живут. false — на ходу нельзя (Android до 10 при смене приложений, ошибка ядра).
+     * Вызывать под [lock].
+     */
+    private suspend fun applyLive(): Boolean {
+        val c = controller ?: return false
+        if (!c.isRunning) return false
+        val d = AppStore.data.value
+        val routes = d.mode == SelectionMode.ROUTES
+        if (routes && !AppUids.supported) return false
+        // Без uid список приложений задаёт сам интерфейс — его так не поменять
+        if (!AppUids.supported && !rulesOnly(d)) return false
+        // Цели выбираем до правил: новые правила сразу находят готовый сервер
+        val leaving = !routes && routing
+        var p = current
+        if (routes) refreshRoutes()
+        else if (leaving || p == null) p = ServerSelector.pick(null)?.profile ?: return false
+        return try {
+            synchronized(coreLock) {
+                if (!routes && p != null) {
+                    val tag = XrayConfig.serverTag(p)
+                    if (!c.hasOutbound(tag)) c.addOutbound(XrayConfig.serverOutbound(p))
+                    c.use(XrayConfig.BALANCER, tag)
+                }
+                val (r, a) = plan(d)
+                XrayConfig.loopOutbounds(r, a).forEach { o ->
+                    if (!c.hasOutbound(o.getString("tag"))) c.addOutbound(o.toString())
+                }
+                c.setRouting(XrayConfig.routing(d.bypassRu, d.blockQuic, r, a).toString())
+                routing = routes
+                if (routes) applyRouteTargets(c)
+            }
+            if (!routes) routeTargets.clear()
+            lastRules = rulesKey(d)
+            AppLog.i(TAG, "Правила изменены без перезапуска ядра, открытые соединения сохранены" +
+                if (routes) ": ${routesSummary()}" else "")
+            markConnected(if (routes) mainProfile() else p)
+            true
+        } catch (e: Exception) {
+            AppLog.w(TAG, "Правила на ходу не применились: ${e.message}")
+            false
+        }
+    }
+
+    /** Настройки, от которых зависит VPN-интерфейс на Android до 10 (список приложений). */
+    private var lastRules: String? = null
+    private fun rulesKey(d: com.mkred.xrayclient.data.AppData) = "${d.mode == SelectionMode.ROUTES} ${d.splitMode} ${d.splitApps.sorted()}"
+    private fun rulesOnly(d: com.mkred.xrayclient.data.AppData) = lastRules == null || lastRules == rulesKey(d)
 
     /** Включили или выключили режим «Маршруты» на ходу: у него свои правила и список приложений. */
     private fun modeChanged() = (AppStore.data.value.mode == SelectionMode.ROUTES && AppUids.supported) != routing
@@ -364,12 +435,10 @@ class XrayVpnService : VpnService() {
             val servers = AppStore.usable.value + chosen
             if (p != null) AppLog.i(TAG, "Запуск ядра: «${p.name}» ${p.protocol} ${p.address}:${p.port} ${p.network}/${p.security}, серверов в ядре: ${servers.size}")
             else AppLog.i(TAG, "Запуск ядра без основного сервера, серверов в ядре: ${servers.size}")
-            val plan = if (routes) XrayConfig.Routes(
-                d.routes.associate { r -> r.id to AppUids.uids(this, r.apps) },
-            ) else null
-            if (routes) AppUids.attach(this) else AppUids.detach()
+            val (plan, apps) = plan(d)
+            if (AppUids.supported) AppUids.attach(this) else AppUids.detach()
             synchronized(coreLock) {
-                fun start(list: List<Profile>) = c.start(XrayConfig.forVpn(list, d.logLevel, localPort, d.bypassRu, d.blockQuic, plan), fd)
+                fun start(list: List<Profile>) = c.start(XrayConfig.forVpn(list, d.logLevel, localPort, d.bypassRu, d.blockQuic, plan, apps), fd)
                 try {
                     start(servers)
                 } catch (e: Exception) {
@@ -378,6 +447,7 @@ class XrayVpnService : VpnService() {
                     start(chosen.ifEmpty { listOfNotNull(AppStore.usable.value.firstOrNull()) })
                 }
                 routing = routes
+                lastRules = rulesKey(d)
                 try {
                     if (routes) applyRouteTargets(c) else c.use(XrayConfig.BALANCER, XrayConfig.serverTag(p!!))
                 } catch (e: Exception) {
@@ -451,12 +521,8 @@ class XrayVpnService : VpnService() {
         val d = AppStore.data.value
         d.routes.forEach { r -> c.use(XrayConfig.routeTag(r.id), targetTag(c, r)) }
         val rest = route(d.restRouteId)
-        // Остальные: как их маршрут. Если они напрямую, в туннеле только приложения маршрутов,
-        // и неопознанное соединение — тоже чьё-то из них: ведём его как первый маршрут с приложениями.
-        val restTag = when {
-            rest != null -> targetTag(c, rest)
-            else -> d.routes.firstOrNull { it.apps.isNotEmpty() }?.let { targetTag(c, it) } ?: "direct"
-        }
+        // Остальные: как их маршрут или напрямую (в туннеле все приложения, решает ядро по uid)
+        val restTag = rest?.let { targetTag(c, it) } ?: "direct"
         c.use(XrayConfig.REST, restTag)
         // Запросы самого приложения — через любой работающий сервер, без него — напрямую
         val main = rest?.takeIf { routeTargets[it.id] != null } ?: d.routes.firstOrNull { routeTargets[it.id] != null }
@@ -480,8 +546,8 @@ class XrayVpnService : VpnService() {
         val routes = AppStore.data.value.routes
         // Маршрут добавлен или удалён — нужны новые правила и балансировщики
         if (routes.map { it.id } != routeTargets.keys.toList()) {
-            AppLog.i(TAG, "Изменился список маршрутов — пересборка")
-            rebuild()
+            AppLog.i(TAG, "Изменился список маршрутов")
+            reconfigure()
             return
         }
         val changes = ServerSelector.pickRoutes(HashMap(routeTargets), immediate = cause != null)
@@ -555,8 +621,8 @@ class XrayVpnService : VpnService() {
     private suspend fun reselect(cause: String? = null) = lock.withLock {
         if (tun == null) return@withLock
         if (modeChanged()) {
-            AppLog.i(TAG, "Сменился режим — пересборка")
-            return@withLock rebuild()
+            AppLog.i(TAG, "Сменился режим")
+            return@withLock reconfigure()
         }
         if (routing) return@withLock reselectRoutes(cause)
         val choice = ServerSelector.pick(current, immediate = cause != null) ?: return@withLock
@@ -820,6 +886,7 @@ class XrayVpnService : VpnService() {
         Stats.save()
         runCatching { tun?.close() }
         tun = null
+        lastRules = null
         XrayCore.live = null
         controller = null
         current = null

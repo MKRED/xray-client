@@ -123,7 +123,11 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     fun setBypassLan(on: Boolean) {
         AppLog.i("Settings", "Локальная сеть мимо VPN: $on")
         AppStore.update { it.copy(bypassLan = on) }
-        XrayVpnService.retunnel(app)
+        // Маршруты VPN-интерфейса Android задаёт только при его создании. Чтобы не рвать
+        // открытые соединения, переключатель вступает в силу при следующем подключении.
+        if (vpn.value.status != com.mkred.xrayclient.service.VpnStatus.DISCONNECTED) {
+            message.value = "Применится при следующем подключении VPN"
+        }
     }
 
     // ---- российские сайты напрямую ----
@@ -143,7 +147,7 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         com.mkred.xrayclient.core.GeoRules.update(app)
             .onSuccess {
                 if (!silent) message.value = "Базы обновлены"
-                if (data.value.bypassRu) XrayVpnService.reload(app)
+                if (data.value.bypassRu) XrayVpnService.reloadGeo(app)
             }
             .onFailure { if (!silent) message.value = "Не удалось обновить базы: ${it.message}" }
         geoUpdating.value = false
