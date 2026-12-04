@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/xtls/xray-core/common/log"
 )
 
 // Ядро как у VPN: s-a и s-b — «серверы», s-b блокирует всё (blackhole), счётчики трафика включены.
@@ -93,6 +95,31 @@ func TestProbeThroughRunningCore(t *testing.T) {
 	if err != nil && err != errCancelled {
 		// маленький файл может успеть скачаться до первого вызова — тогда ошибки нет
 		t.Fatalf("остановка: %v", err)
+	}
+}
+
+// Одно ядро без VPN проверяет все серверы и не трогает общий лог
+func TestProbeCore(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }))
+	defer srv.Close()
+
+	h := &countHandler{}
+	log.RegisterHandler(h)
+	c := NewCore()
+	if err := c.StartProbe(probeConfig); err != nil {
+		t.Fatal(err)
+	}
+	defer c.Stop()
+	if ms, err := c.Delay("s-a", srv.URL); err != nil || ms < 0 {
+		t.Fatalf("пинг через s-a: %d %v", ms, err)
+	}
+	if _, err := c.Delay("s-b", srv.URL); err == nil {
+		t.Fatal("через blackhole пинг должен падать")
+	}
+	before := h.n.Load()
+	log.Record(&log.GeneralMessage{Severity: log.Severity_Warning, Content: "проверка"})
+	if h.n.Load() == before {
+		t.Fatal("ядро проверки подменило общий лог")
 	}
 }
 

@@ -23,9 +23,26 @@ const (
 // MeasureDelay — задержка в мс до url через исходящие из config (без входов).
 // Берётся лучшая из двух попыток: первая включает установку соединения с сервером.
 func MeasureDelay(config, url string) (int64, error) {
+	inst, err := outboundsOnly(config)
+	if err != nil {
+		return -1, err
+	}
+	if err := inst.Start(); err != nil {
+		return -1, fmt.Errorf("запуск ядра: %w", err)
+	}
+	defer inst.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), delayTimeout)
+	defer cancel()
+	return measure(ctx, inst, url)
+}
+
+// outboundsOnly — ядро только с исходящими из config: без входов (не занимает порты и TUN)
+// и без своего лога.
+func outboundsOnly(config string) (*core.Instance, error) {
 	cfg, err := serial.LoadJSONConfig(strings.NewReader(config))
 	if err != nil {
-		return -1, fmt.Errorf("конфиг: %w", err)
+		return nil, fmt.Errorf("конфиг: %w", err)
 	}
 	// Для проверки нужны только исходящие: без входов ядро не занимает порты и TUN
 	cfg.Inbound = nil
@@ -39,19 +56,11 @@ func MeasureDelay(config, url string) (int64, error) {
 		}
 	}
 	cfg.App = keep
-
 	inst, err := core.New(cfg)
 	if err != nil {
-		return -1, fmt.Errorf("ядро: %w", err)
+		return nil, fmt.Errorf("ядро: %w", err)
 	}
-	if err := inst.Start(); err != nil {
-		return -1, fmt.Errorf("запуск ядра: %w", err)
-	}
-	defer inst.Close()
-
-	ctx, cancel := context.WithTimeout(context.Background(), delayTimeout)
-	defer cancel()
-	return measure(ctx, inst, url)
+	return inst, nil
 }
 
 func measure(ctx context.Context, inst *core.Instance, url string) (int64, error) {

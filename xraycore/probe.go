@@ -93,6 +93,26 @@ func (c *Core) via(inst *core.Instance, tag string) *http.Transport {
 	}
 }
 
+// StartProbe запускает ядро только с исходящими из config: без входов, TUN и своего лога.
+// Так одно временное ядро проверяет сразу все серверы (Delay, Download по тегу), когда VPN выключен.
+func (c *Core) StartProbe(config string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.inst != nil {
+		return nil
+	}
+	inst, err := outboundsOnly(config)
+	if err != nil {
+		return err
+	}
+	if err := inst.Start(); err != nil {
+		_ = inst.Close()
+		return fmt.Errorf("запуск ядра: %w", err)
+	}
+	c.inst = inst
+	return nil
+}
+
 // live — работающий экземпляр, если в нём есть исходящий tag.
 func (c *Core) live(tag string) *core.Instance {
 	inst, err := c.running()

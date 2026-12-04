@@ -70,23 +70,26 @@ object SpeedTest {
             var finished = false
             var measured = 0
             try {
-                allowed.forEachIndexed { i, p ->
-                    ensureActive()
-                    _run.value = _run.value?.copy(index = i, currentId = p.id, currentBytes = 0, liveMbps = 0f)
-                    // Свежий пинг — для качества
-                    val delay = XrayCore.measure(p, AppStore.data.value.testUrl)
-                    AppStore.setDelay(p.id, delay)
-                    if (skipUnreachable && delay <= 0) {
-                        // Недоступен — оценка и так 0, не тратим 15 с на тайм-аут
-                        _run.value = _run.value?.let { it.copy(plannedBytes = it.plannedBytes - size) }
-                        return@forEachIndexed
+                // Без VPN все серверы прогона проверяются через одно общее ядро
+                XrayCore.withProbe(allowed) { pool ->
+                    allowed.forEachIndexed { i, p ->
+                        ensureActive()
+                        _run.value = _run.value?.copy(index = i, currentId = p.id, currentBytes = 0, liveMbps = 0f)
+                        // Свежий пинг — для качества
+                        val delay = XrayCore.measure(p, AppStore.data.value.testUrl, pool)
+                        AppStore.setDelay(p.id, delay)
+                        if (skipUnreachable && delay <= 0) {
+                            // Недоступен — оценка и так 0, не тратим 15 с на тайм-аут
+                            _run.value = _run.value?.let { it.copy(plannedBytes = it.plannedBytes - size) }
+                            return@forEachIndexed
+                        }
+                        val mbps = measure(p, size, pool) { bytes, live ->
+                            _run.value = _run.value?.copy(currentBytes = bytes, liveMbps = live)
+                        }
+                        Stats.recordSpeed(p.id, mbps, sizeMb)
+                        measured++
+                        _run.value = _run.value?.let { it.copy(totalBytes = it.totalBytes + it.currentBytes) }
                     }
-                    val mbps = measure(p, size) { bytes, live ->
-                        _run.value = _run.value?.copy(currentBytes = bytes, liveMbps = live)
-                    }
-                    Stats.recordSpeed(p.id, mbps, sizeMb)
-                    measured++
-                    _run.value = _run.value?.let { it.copy(totalBytes = it.totalBytes + it.currentBytes) }
                 }
                 finished = true
             } finally {
@@ -106,9 +109,14 @@ object SpeedTest {
      * Скачать [size] байт через сервер. Возвращает Мбит/с (0 — не удалось).
      * Время считается от первого полученного байта, чтобы не учитывать рукопожатие.
      */
-    suspend fun measure(p: Profile, size: Long, onProgress: (Long, Float) -> Unit = { _, _ -> }): Float =
+    suspend fun measure(
+        p: Profile,
+        size: Long,
+        pool: xraycore.Core? = null,
+        onProgress: (Long, Float) -> Unit = { _, _ -> },
+    ): Float =
         withContext(Dispatchers.IO) {
-            viaLive(p, size, onProgress)?.let { return@withContext it }
+            for (c in listOfNotNull(XrayCore.live, pool)) via(c, p, size, onProgress)?.let { return@withContext it }
             val port = Net.freePort()
             val controller = XrayCore.newCore()
             try {
@@ -126,9 +134,8 @@ object SpeedTest {
             }
         }
 
-    /** Через ядро VPN; null — так нельзя (VPN выключен или сервера в ядре нет). */
-    private suspend fun viaLive(p: Profile, size: Long, onProgress: (Long, Float) -> Unit): Float? {
-        val c = XrayCore.live ?: return null
+    /** Через исходящий сервера в ядре [c] (VPN или общее ядро проверки); null — сервера в нём нет. */
+    private suspend fun via(c: xraycore.Core, p: Profile, size: Long, onProgress: (Long, Float) -> Unit): Float? {
         val ctx = currentCoroutineContext()
         val progress = object : xraycore.Progress {
             override fun onProgress(bytes: Long, mbps: Double): Boolean {
@@ -146,7 +153,7 @@ object SpeedTest {
         }
         ctx.ensureActive()
         if (mbps == XrayCore.NO_CORE.toDouble()) return null
-        AppLog.i(TAG, "«${p.name}»: ${"%.1f".format(mbps)} Мбит/с (ядро VPN)")
+        AppLog.i(TAG, "«${p.name}»: ${"%.1f".format(mbps)} Мбит/с (${if (c === XrayCore.live) "ядро VPN" else "общее ядро проверки"})")
         return mbps.toFloat()
     }
 
