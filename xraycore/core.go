@@ -26,7 +26,7 @@ import (
 )
 
 // Версия обвязки: меняется, когда меняется её API для приложения.
-const wrapperVersion = 4
+const wrapperVersion = 5
 
 // startMu: Xray читает TUN-дескриптор из переменной окружения при создании входа,
 // поэтому запуски ядер (основного и временных) не должны пересекаться.
@@ -63,6 +63,10 @@ type Core struct {
 	stats stats.Manager
 	// Трафик проверок через это ядро по исходящим (probe.go)
 	probes map[string]*probeBytes
+	// Правила на ходу (rules.go): поколение, теги действующих правил, балансировщики в ядре
+	gen       int
+	ruleTags  []string
+	balancers map[string]bool
 }
 
 // NewCore создаёт остановленное ядро.
@@ -76,6 +80,10 @@ func (c *Core) Start(config string, tunFd int32) error {
 	if c.inst != nil {
 		return nil
 	}
+	config, tags, bals, err := tagRules(config, 0)
+	if err != nil {
+		return err
+	}
 	inst, err := newInstance(config, tunFd)
 	if err != nil {
 		return err
@@ -85,6 +93,10 @@ func (c *Core) Start(config string, tunFd int32) error {
 		return fmt.Errorf("запуск ядра: %w", err)
 	}
 	c.inst = inst
+	c.gen, c.ruleTags, c.balancers = 0, tags, map[string]bool{}
+	for _, b := range bals {
+		c.balancers[b] = true
+	}
 	if m, ok := inst.GetFeature(stats.ManagerType()).(stats.Manager); ok {
 		c.stats = m
 	}
