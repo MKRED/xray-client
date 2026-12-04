@@ -110,7 +110,7 @@ fun HomeScreen(vm: MainViewModel, onToggle: () -> Unit, onOpenServers: () -> Uni
         update?.let { r ->
             Panel {
                 Text("Доступно обновление ${r.tag}", fontWeight = FontWeight.SemiBold)
-                UpdateAction(progress, onInstall = { vm.installUpdate() })
+                UpdateAction(progress, onInstall = { vm.installUpdate() }, onCancel = { vm.cancelUpdate() })
             }
         }
 
@@ -256,9 +256,9 @@ fun PrimaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifi
     ) { Text(text, fontWeight = FontWeight.SemiBold) }
 }
 
-/** Кнопка «Обновить» или, пока идёт загрузка, полоса с процентами и мегабайтами. */
+/** Кнопка «Обновить» или, пока идёт загрузка, полоса с процентами, мегабайтами и «Отменить». */
 @Composable
-fun UpdateAction(progress: com.mkred.xrayclient.update.Updater.Progress?, onInstall: () -> Unit) {
+fun UpdateAction(progress: com.mkred.xrayclient.update.Updater.Progress?, onInstall: () -> Unit, onCancel: () -> Unit) {
     if (progress == null) {
         PrimaryButton("Скачать и установить", onClick = onInstall, modifier = Modifier.fillMaxWidth())
         return
@@ -270,14 +270,20 @@ fun UpdateAction(progress: com.mkred.xrayclient.update.Updater.Progress?, onInst
         LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = C.Accent, trackColor = C.Border)
     }
     val mb = { b: Long -> "%.1f".format(b / 1_048_576.0) }
-    Text(
-        when {
-            f != null && f >= 1f -> "Скачано, открываю установщик…"
-            f != null -> "Скачивание: ${(f * 100).toInt()}% · ${mb(progress.done)} из ${mb(progress.total)} МБ"
-            else -> "Скачивание: ${mb(progress.done)} МБ"
-        },
-        fontSize = 12.sp, color = C.Muted,
-    )
+    val done = f != null && f >= 1f
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            when {
+                done -> "Скачано, открываю установщик…"
+                f != null -> "Скачивание: ${(f * 100).toInt()}% · ${mb(progress.done)} из ${mb(progress.total)} МБ"
+                else -> "Скачивание: ${mb(progress.done)} МБ"
+            },
+            fontSize = 12.sp, color = C.Muted, modifier = Modifier.weight(1f),
+        )
+        if (!done) {
+            androidx.compose.material3.TextButton(onClick = onCancel) { Text("Отменить", color = C.Text) }
+        }
+    }
 }
 
 fun modeLabel(mode: SelectionMode, quality: Boolean = false) = when (mode) {

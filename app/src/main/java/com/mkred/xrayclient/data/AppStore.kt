@@ -226,6 +226,7 @@ object AppStore {
         put("bypassRu", d.bypassRu)
         put("blockQuic", d.blockQuic)
         put("bypassLan", d.bypassLan)
+        put("updateViaVpn", d.updateViaVpn)
         put("metric", d.metric.name)
         put("speedTestMb", d.speedTestMb)
         put("sweep", d.sweep)
@@ -287,6 +288,7 @@ object AppStore {
             bypassRu = o.optBoolean("bypassRu", false),
             blockQuic = o.optBoolean("blockQuic", true),
             bypassLan = o.optBoolean("bypassLan", false),
+            updateViaVpn = o.optBoolean("updateViaVpn", false),
             metric = runCatching { Metric.valueOf(o.optString("metric")) }.getOrDefault(Metric.LATENCY),
             speedTestMb = o.optInt("speedTestMb", 5),
             sweep = o.optBoolean("sweep", false),

@@ -7,6 +7,7 @@ import android.provider.Settings
 import androidx.core.content.FileProvider
 import com.mkred.xrayclient.BuildConfig
 import com.mkred.xrayclient.core.Net
+import com.mkred.xrayclient.data.AppStore
 import com.mkred.xrayclient.log.AppLog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -22,6 +23,30 @@ object Updater {
     /** Ход загрузки: сколько скачано и сколько всего (-1, если сервер не сообщил размер). */
     data class Progress(val done: Long, val total: Long) {
         val fraction: Float? get() = if (total > 0) (done.toFloat() / total).coerceIn(0f, 1f) else null
+    }
+
+    /** Скачивание отменено кнопкой «Отменить» — это не ошибка. */
+    class Cancelled : Exception("Скачивание отменено")
+
+    /**
+     * Через VPN или напрямую — настройка «Скачивать обновления через VPN».
+     * Читается при каждом запросе, поэтому переключатель действует сразу и ядро не трогает.
+     */
+    private val viaVpn: Boolean get() = AppStore.data.value.updateViaVpn
+
+    /**
+     * Номер текущего скачивания. «Отменить» и новое скачивание увеличивают его,
+     * и прежнее скачивание видит, что оно больше не нужно.
+     */
+    private val generation = java.util.concurrent.atomic.AtomicInteger()
+
+    @Volatile
+    private var download: okhttp3.Call? = null
+
+    /** Прервать скачивание APK (если идёт). */
+    fun cancelDownload() {
+        generation.incrementAndGet()
+        download?.cancel()
     }
 
     data class Release(val versionCode: Int, val tag: String, val apkUrl: String, val notes: String)
@@ -42,6 +67,7 @@ object Updater {
         val json = Net.request(
             "https://api.github.com/repos/${BuildConfig.UPDATE_REPO}/releases/latest",
             headers = mapOf("Accept" to "application/vnd.github+json"),
+            viaVpn = viaVpn,
         ) { it.inputStream.bufferedReader().use { r -> r.readText() } }
         val o = JSONObject(json)
         val tag = o.getString("tag_name")
@@ -55,7 +81,7 @@ object Updater {
     /** Запасной путь: github.com/…/releases/latest перенаправляет на страницу последнего тега. */
     private fun fromReleasesPage(): Release {
         val repo = BuildConfig.UPDATE_REPO
-        val finalUrl = Net.request("https://github.com/$repo/releases/latest") { it.url.toString() }
+        val finalUrl = Net.request("https://github.com/$repo/releases/latest", viaVpn = viaVpn) { it.url.toString() }
         val tag = finalUrl.substringAfterLast("/tag/", "").ifEmpty { error("Не удалось узнать последнюю версию") }
         return Release(codeOf(tag), tag, "https://github.com/$repo/releases/download/$tag/xray-client.apk", "")
     }
@@ -65,10 +91,23 @@ object Updater {
     /** Скачать APK и открыть системный установщик. */
     suspend fun downloadAndInstall(context: Context, release: Release, onProgress: (Progress) -> Unit): Result<Unit> =
         withContext(Dispatchers.IO) {
+            val my = generation.incrementAndGet()
+            download?.cancel()
+            val cancelled = { generation.get() != my }
+            val dir = File(context.cacheDir, "updates").apply { mkdirs() }
+            dir.listFiles()?.forEach { it.delete() }
+            val file = File(dir, "update-$my.apk")
             runCatching {
-                val dir = File(context.cacheDir, "updates").apply { mkdirs() }
-                val file = File(dir, "update.apk")
-                Net.request(release.apkUrl, readTimeout = 30_000) { conn ->
+                val via = viaVpn
+                AppLog.i("Update", "Скачиваю ${release.tag} " + when {
+                    Net.proxyPort == null -> "напрямую (VPN выключен)"
+                    via -> "через VPN"
+                    else -> "напрямую, мимо VPN"
+                })
+                Net.request(release.apkUrl, readTimeout = 30_000, viaVpn = via, onCall = { c ->
+                    download = c
+                    if (cancelled()) c.cancel()
+                }) { conn ->
                     val total = conn.contentLengthLong
                     onProgress(Progress(0, total))
                     var lastReport = 0L
@@ -77,6 +116,7 @@ object Updater {
                             val buf = ByteArray(64 * 1024)
                             var done = 0L
                             while (true) {
+                                if (cancelled()) throw Cancelled()
                                 val n = input.read(buf)
                                 if (n < 0) break
                                 out.write(buf, 0, n)
@@ -90,10 +130,22 @@ object Updater {
                         }
                     }
                 }
+                if (cancelled()) throw Cancelled()
                 onProgress(Progress(file.length(), file.length()))
                 AppLog.i("Update", "Скачан ${release.tag}: ${file.length()} байт")
                 withContext(Dispatchers.Main) { install(context, file) }
-            }.onFailure { AppLog.w("Update", "Обновление: ${it.message}") }
+            }.recoverCatching { e ->
+                // Отмена из-за cancel() приходит как IOException «Canceled»
+                if (cancelled()) throw Cancelled() else throw e
+            }.onFailure {
+                if (!cancelled()) download = null
+                if (it is Cancelled) {
+                    file.delete()
+                    AppLog.i("Update", "Скачивание ${release.tag} отменено")
+                } else {
+                    AppLog.w("Update", "Обновление: ${it.message}")
+                }
+            }.onSuccess { if (!cancelled()) download = null }
         }
 
     private fun install(context: Context, file: File) {

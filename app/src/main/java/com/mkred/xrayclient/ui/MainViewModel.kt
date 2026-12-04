@@ -442,13 +442,37 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         message.value = "Лог очищен"
     }
 
-    fun installUpdate() = viewModelScope.launch {
-        val r = update.value ?: return@launch
-        if (updateProgress.value != null) return@launch
+    private var downloadJob: kotlinx.coroutines.Job? = null
+
+    fun installUpdate() {
+        val r = update.value ?: return
+        if (updateProgress.value != null) return
         updateProgress.value = Updater.Progress(0, -1)
-        Updater.downloadAndInstall(app, r) { updateProgress.value = it }
-            .onFailure { message.value = it.message }
+        val job = viewModelScope.launch {
+            Updater.downloadAndInstall(app, r) { p ->
+                // После «Отменить» поздние отчёты о ходе не должны вернуть полосу
+                if (downloadJob == coroutineContext[kotlinx.coroutines.Job]) updateProgress.value = p
+            }.onFailure { if (it !is Updater.Cancelled) message.value = it.message }
+            if (downloadJob == coroutineContext[kotlinx.coroutines.Job]) {
+                updateProgress.value = null
+                downloadJob = null
+            }
+        }
+        downloadJob = job
+    }
+
+    /** «Отменить»: экран возвращается к кнопке сразу, загрузка обрывается следом. */
+    fun cancelUpdate() {
+        if (updateProgress.value == null) return
+        downloadJob = null
         updateProgress.value = null
+        Updater.cancelDownload()
+    }
+
+    /** Не перезапускает ядро и не рвёт соединения: настройка читается при следующем запросе. */
+    fun setUpdateViaVpn(on: Boolean) {
+        AppLog.i("Settings", "Скачивать обновления через VPN: $on")
+        AppStore.update { it.copy(updateViaVpn = on) }
     }
 
     // Должен идти последним: к этому моменту созданы все поля класса

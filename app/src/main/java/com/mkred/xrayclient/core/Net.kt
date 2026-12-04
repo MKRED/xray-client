@@ -107,6 +107,8 @@ object Net {
 
     /**
      * Выполнить запрос: сначала через VPN (если он включён), затем напрямую.
+     * [viaVpn] = false — только напрямую, мимо VPN (приложение исключено из VPN-интерфейса).
+     * [onCall] получает запрос до отправки, чтобы его можно было прервать (отмена загрузки).
      * [block] получает открытое соединение с кодом 2xx.
      */
     fun <T> request(
@@ -114,22 +116,27 @@ object Net {
         headers: Map<String, String> = emptyMap(),
         connectTimeout: Int = 15_000,
         readTimeout: Int = 20_000,
+        viaVpn: Boolean = true,
+        onCall: (okhttp3.Call) -> Unit = {},
         block: (Resp) -> T,
     ): T {
         val routes = buildList {
-            proxyPort?.let { add("через VPN" to it) }
-            add("напрямую" to null)
+            if (viaVpn) proxyPort?.let { add("через VPN" to it) }
+            add(if (viaVpn || proxyPort == null) "напрямую" to null else "напрямую, мимо VPN" to null)
         }
         var last: Exception? = null
         for ((name, port) in routes) {
+            val call = client(port, connectTimeout.toLong(), readTimeout.toLong()).newCall(get(url, port != null, headers))
+            onCall(call)
             try {
-                val call = client(port, connectTimeout.toLong(), readTimeout.toLong()).newCall(get(url, port != null, headers))
                 call.execute().use { resp ->
                     if (!resp.isSuccessful) throw HttpError(resp.code)
                     AppLog.d(TAG, "GET ${resp.request.url.host} $name: HTTP ${resp.code}")
                     return block(Resp(resp))
                 }
             } catch (e: Exception) {
+                // Отменили сами — не пробуем другой путь
+                if (call.isCanceled()) throw e
                 AppLog.w(TAG, "GET ${runCatching { URL(url).host }.getOrDefault("?")} $name: ${e.message}")
                 last = e
             }

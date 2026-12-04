@@ -26,7 +26,7 @@ import (
 )
 
 // Версия обвязки: меняется, когда меняется её API для приложения.
-const wrapperVersion = 3
+const wrapperVersion = 4
 
 // startMu: Xray читает TUN-дескриптор из переменной окружения при создании входа,
 // поэтому запуски ядер (основного и временных) не должны пересекаться.
@@ -61,6 +61,8 @@ type Core struct {
 	mu    sync.Mutex
 	inst  *core.Instance
 	stats stats.Manager
+	// Трафик проверок через это ядро по исходящим (probe.go)
+	probes map[string]*probeBytes
 }
 
 // NewCore создаёт остановленное ядро.
@@ -97,7 +99,7 @@ func (c *Core) Stop() error {
 		return nil
 	}
 	err := c.inst.Close()
-	c.inst, c.stats = nil, nil
+	c.inst, c.stats, c.probes = nil, nil, nil
 	return err
 }
 
@@ -113,6 +115,10 @@ func (c *Core) IsRunning() bool {
 func (c *Core) QueryTraffic() string {
 	c.mu.Lock()
 	m := c.stats
+	probes := make(map[string]*probeBytes, len(c.probes))
+	for k, v := range c.probes {
+		probes[k] = v
+	}
 	c.mu.Unlock()
 	if m == nil {
 		return ""
@@ -124,7 +130,16 @@ func (c *Core) QueryTraffic() string {
 		if len(p) != 4 || p[0] != "outbound" || p[2] != "traffic" {
 			return true
 		}
-		if v := counter.Set(0); v > 0 {
+		v := counter.Set(0)
+		// Трафик пингов и тестов скорости — не трафик человека
+		if pb := probes[p[1]]; pb != nil && v > 0 {
+			if p[3] == "uplink" {
+				v = take(&pb.up, v)
+			} else {
+				v = take(&pb.down, v)
+			}
+		}
+		if v > 0 {
 			b.WriteString(p[1] + "," + p[3] + "," + strconv.FormatInt(v, 10) + ";")
 		}
 		return true
