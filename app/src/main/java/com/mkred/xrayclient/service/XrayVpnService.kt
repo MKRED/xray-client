@@ -190,7 +190,7 @@ class XrayVpnService : VpnService() {
             return@withLock
         }
         tun = iface
-        controller = XrayCore.newCore()
+        controller = XrayCore.newCore().also { XrayCore.live = it }
         localPort = runCatching { Net.freePort() }.getOrNull()
 
         if (!startCore(profile)) {
@@ -749,7 +749,7 @@ class XrayVpnService : VpnService() {
         com.mkred.xrayclient.core.SpeedSweep.start(scope)
         monitor?.cancel()
         monitor = scope.launch {
-            // Пинг всех серверов — это отдельное ядро и TLS-рукопожатие на каждый, поэтому часто
+            // Пинг всех серверов — TLS-рукопожатие с каждым (через ядро VPN), поэтому часто
             // проверяем только текущий, а все — реже. Упавший текущий — сразу полная проверка.
             var lastFull = System.currentTimeMillis()
             while (isActive) {
@@ -820,6 +820,7 @@ class XrayVpnService : VpnService() {
         Stats.save()
         runCatching { tun?.close() }
         tun = null
+        XrayCore.live = null
         controller = null
         current = null
         routing = false
