@@ -36,8 +36,9 @@ data class SpeedRun(
 )
 
 /**
- * Тест скорости: для сервера поднимается временное ядро Xray с локальным
- * HTTP-входом, через него скачивается файл заданного размера.
+ * Тест скорости: файл заданного размера скачивается через исходящий сервера прямо
+ * в ядре работающего VPN (его трафик не считается трафиком человека). Без VPN, или если
+ * сервера в ядре нет, поднимается временное ядро Xray с локальным HTTP-входом.
  * Работающий VPN не прерывается. Серверы проверяются по одному.
  */
 object SpeedTest {
@@ -107,6 +108,7 @@ object SpeedTest {
      */
     suspend fun measure(p: Profile, size: Long, onProgress: (Long, Float) -> Unit = { _, _ -> }): Float =
         withContext(Dispatchers.IO) {
+            viaLive(p, size, onProgress)?.let { return@withContext it }
             val port = Net.freePort()
             val controller = XrayCore.newCore()
             try {
@@ -123,6 +125,30 @@ object SpeedTest {
                 runCatching { controller.stop() }
             }
         }
+
+    /** Через ядро VPN; null — так нельзя (VPN выключен или сервера в ядре нет). */
+    private suspend fun viaLive(p: Profile, size: Long, onProgress: (Long, Float) -> Unit): Float? {
+        val c = XrayCore.live ?: return null
+        val ctx = currentCoroutineContext()
+        val progress = object : xraycore.Progress {
+            override fun onProgress(bytes: Long, mbps: Double): Boolean {
+                if (!ctx.isActive) return false
+                onProgress(bytes, mbps.toFloat())
+                return true
+            }
+        }
+        val mbps = try {
+            c.download(XrayConfig.serverTag(p), url(size), size, TIMEOUT_MS, progress)
+        } catch (e: Exception) {
+            ctx.ensureActive()
+            AppLog.w(TAG, "«${p.name}»: ${e.message}")
+            return 0f
+        }
+        ctx.ensureActive()
+        if (mbps == XrayCore.NO_CORE.toDouble()) return null
+        AppLog.i(TAG, "«${p.name}»: ${"%.1f".format(mbps)} Мбит/с (ядро VPN)")
+        return mbps.toFloat()
+    }
 
     private suspend fun waitPort(port: Int) {
         repeat(30) {

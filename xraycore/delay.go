@@ -55,9 +55,6 @@ func MeasureDelay(config, url string) (int64, error) {
 }
 
 func measure(ctx context.Context, inst *core.Instance, url string) (int64, error) {
-	if url == "" {
-		url = defaultURL
-	}
 	tr := &http.Transport{
 		TLSHandshakeTimeout: 6 * time.Second,
 		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
@@ -69,6 +66,14 @@ func measure(ctx context.Context, inst *core.Instance, url string) (int64, error
 		},
 	}
 	defer tr.CloseIdleConnections()
+	return measureWith(ctx, tr, url)
+}
+
+// measureWith — лучшая из двух попыток по одному соединению транспорта tr.
+func measureWith(ctx context.Context, tr *http.Transport, url string) (int64, error) {
+	if url == "" {
+		url = defaultURL
+	}
 	client := &http.Client{Transport: tr, Timeout: delayTimeout}
 
 	best := int64(-1)

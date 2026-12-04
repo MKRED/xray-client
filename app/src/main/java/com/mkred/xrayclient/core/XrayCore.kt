@@ -35,13 +35,27 @@ object XrayCore {
 
     fun newCore(): Core = Xraycore.newCore()
 
+    /** Ответ ядра VPN «проверить через меня нельзя» (xraycore.NoCore): ядро не запущено или сервера в нём нет. */
+    internal const val NO_CORE = -2L
+
+    /**
+     * Ядро работающего VPN (ставит сервис). Пока оно запущено, пинг и тест скорости идут через
+     * исходящий сервера прямо в нём, без временного ядра на каждую проверку — это экономит батарею.
+     */
+    @Volatile var live: Core? = null
+
     /** Задержка через сервер в мс, -1 — сервер не отвечает. */
     suspend fun measure(p: Profile, url: String): Long = withContext(Dispatchers.IO) {
-        runCatching { Xraycore.measureDelay(XrayConfig.forTest(p), url) }
+        var how = "временное ядро"
+        runCatching {
+            val ms = live?.delay(XrayConfig.serverTag(p), url) ?: NO_CORE
+            if (ms != NO_CORE) { how = "ядро VPN"; ms }
+            else Xraycore.measureDelay(XrayConfig.forTest(p), url)
+        }
             .getOrElse { AppLog.w(TAG, "Проверка «${p.name}»: ${it.message}"); -1L }
             .let { if (it <= 0) -1L else it }
             .also { Stats.recordPing(p.id, it) }
-            .also { AppLog.d(TAG, "Пинг «${p.name}» (${p.address}:${p.port}): ${if (it < 0) "недоступен" else "$it мс"}") }
+            .also { AppLog.d(TAG, "Пинг «${p.name}» (${p.address}:${p.port}, $how): ${if (it < 0) "недоступен" else "$it мс"}") }
     }
 
     /** Проверить список серверов параллельно (не больше 6 одновременно). */
