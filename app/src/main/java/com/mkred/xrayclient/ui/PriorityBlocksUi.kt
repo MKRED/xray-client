@@ -239,7 +239,7 @@ private fun BlockCard(
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(Modifier.heightIn(min = 36.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Box(
                 Modifier.size(28.dp).clip(RoundedCornerShape(8.dp)).background(if (active) C.Accent else C.Chip),
                 contentAlignment = Alignment.Center,
@@ -250,7 +250,7 @@ private fun BlockCard(
                 val typeLabel = if (Blocks.isAny(block)) "ЗАКРЕПЛЁН" else block.type.title.uppercase()
                 Text("$typeLabel · ${status.label}", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = status.color, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(
-                    title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     color = if (status == BlockStatus.NO_WORKING || status == BlockStatus.SKIPPED) C.Muted else C.Text,
                 )
             }
@@ -264,52 +264,64 @@ private fun BlockCard(
             }
         }
 
-        if (active && working.isNotEmpty()) {
-            Column(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(C.Surface2).padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                working.take(3).forEach { p ->
-                    val isCur = p.id == activeId
-                    Row {
-                        Text(p.name, fontSize = 13.sp, color = if (isCur) C.Text else C.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                        Text(
-                            metricText(p) + if (isCur) " ✓" else "",
-                            fontSize = 13.sp, color = if (isCur) C.AccentText else C.Muted,
-                            fontWeight = if (isCur) FontWeight.SemiBold else FontWeight.Normal,
-                        )
-                    }
-                }
-                if (working.size > 3) Text("ещё ${working.size - 3}", fontSize = 12.sp, color = C.Muted)
-            }
-        } else {
-            val best = working.firstOrNull()
-            Text(
-                when {
-                    cands.isEmpty() -> "Ни один сервер не подходит"
-                    best != null -> "${serversWord(cands.size)} · лучший: ${metricText(best)}"
-                    status == BlockStatus.NO_WORKING -> "${serversWord(cands.size)} · все недоступны, блок пропущен"
-                    else -> "${serversWord(cands.size)} · нажмите «Проверить»"
-                },
-                fontSize = 13.sp, color = C.Muted,
-            )
-        }
-
-        val chips = buildList {
-            block.maxPingMs?.let { add("только если пинг < $it мс") }
-            if (block.mobileOnly) add("только в мобильной сети")
-        }
-        if (chips.isNotEmpty()) {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                chips.forEach {
-                    Text(
-                        it, fontSize = 11.sp, color = Color(0xFFB9C3D4),
-                        modifier = Modifier.clip(RoundedCornerShape(50)).background(C.Chip).padding(horizontal = 8.dp, vertical = 3.dp),
-                    )
-                }
-            }
-        }
+        // Одна строка при любом состоянии: высота карточек одинаковая, перестановка не прыгает
+        BlockFoot(
+            block = block,
+            cur = if (active) working.firstOrNull { it.id == activeId } else null,
+            best = working.firstOrNull(),
+            servers = cands.size,
+            working = working.size,
+            status = status,
+        )
     }
+}
+
+/**
+ * Нижняя строка блока (как blkFoot в окне Windows): слева — что в блоке и условия, справа —
+ * главное число. У активного блока — текущий сервер и его пинг, у остальных — число серверов
+ * и лучший пинг. Общая для блоков режима «Приоритет» и блоков маршрута.
+ */
+@Composable
+private fun BlockFoot(block: PriorityBlock, cur: Profile?, best: Profile?, servers: Int, working: Int, status: BlockStatus) {
+    val cond = buildString {
+        block.maxPingMs?.let { append(" · пинг < $it мс") }
+        if (block.mobileOnly) append(" · мобильная сеть")
+    }
+    val left = androidx.compose.ui.text.buildAnnotatedString {
+        when {
+            cur != null -> {
+                pushStyle(androidx.compose.ui.text.SpanStyle(color = C.Text, fontWeight = FontWeight.SemiBold)); append(cur.name); pop()
+                if (working > 1) append(" · ещё ${working - 1}")
+            }
+            servers == 0 -> append("Ни один сервер не подходит")
+            else -> append("${serversWord(servers)} · рабочих $working")
+        }
+        append(cond)
+    }
+    val right: Pair<String, Color>? = when {
+        cur != null -> metricText(cur) to C.AccentText
+        servers == 0 -> null
+        status == BlockStatus.NO_WORKING -> "не отвечают" to C.Error
+        best != null -> "лучший ${metricText(best)}" to C.Muted
+        status == BlockStatus.NOT_TESTED -> "не проверен" to C.Muted
+        else -> null
+    }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(left, fontSize = 13.sp, color = C.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        right?.let { (t, c) -> Text(t, fontSize = 13.sp, color = c, fontWeight = if (cur != null) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1) }
+    }
+}
+
+/** Нижняя строка блока маршрута: то же, что у блоков «Приоритета». */
+@Composable
+internal fun RouteBlockFoot(block: PriorityBlock, cands: List<Profile>, delays: Map<String, Long>, curId: String?) {
+    val working = cands.filter { Blocks.passes(block, delays[it.id]) }.sortedBy { delays[it.id] }
+    val status = when {
+        working.isNotEmpty() -> BlockStatus.OK
+        cands.isNotEmpty() && cands.all { delays[it.id] != null } -> BlockStatus.NO_WORKING
+        else -> BlockStatus.NOT_TESTED
+    }
+    BlockFoot(block, working.firstOrNull { it.id == curId } ?: cands.firstOrNull { it.id == curId }, working.firstOrNull(), cands.size, working.size, status)
 }
 
 private fun serversWord(n: Int): String {

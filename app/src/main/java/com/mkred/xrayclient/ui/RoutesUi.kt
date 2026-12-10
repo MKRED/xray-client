@@ -92,7 +92,6 @@ private fun plural(n: Int, one: String, few: String, many: String): String {
 
 fun appsWord(n: Int) = if (n == 0) "нет приложений" else "$n " + plural(n, "приложение", "приложения", "приложений")
 
-private fun serversCount(n: Int) = "$n " + plural(n, "сервер", "сервера", "серверов")
 
 private fun blocksWord(n: Int) = "$n " + plural(n, "блок", "блока", "блоков") + " серверов"
 
@@ -440,7 +439,6 @@ private fun RouteEditorDialog(vm: MainViewModel, routeId: String, onClose: () ->
                 }
                 r.blocks.forEachIndexed { i, b ->
                     val cands = Blocks.candidates(b, data, usable)
-                    val working = cands.count { Blocks.passes(b, delays[it.id]) }
                     val active = i == activeIdx
                     Row(
                         Modifier
@@ -459,15 +457,9 @@ private fun RouteEditorDialog(vm: MainViewModel, routeId: String, onClose: () ->
                             Text("${i + 1}", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = if (active) C.Bg else C.Text)
                         }
                         Column(Modifier.weight(1f)) {
-                            Text(Blocks.title(b, data, all), fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            Text(
-                                b.type.title + " · " + when {
-                                    active -> "сейчас ${(now as RouteNow.Up).name}"
-                                    cands.isEmpty() -> "ни один сервер не подходит"
-                                    else -> "${serversCount(cands.size)}, рабочих $working"
-                                },
-                                fontSize = 12.sp, color = if (active) C.AccentText else C.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            )
+                            Text(Blocks.title(b, data, all), fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            // Одна строка при любом состоянии, как у блоков «Приоритета»: высота одинаковая
+                            RouteBlockFoot(b, cands, delays, if (active) vpn.routeServers[r.id] else null)
                         }
                         IconButton(
                             onClick = { upd { it.copy(blocks = it.blocks.moved(b.id, -1)) } },
