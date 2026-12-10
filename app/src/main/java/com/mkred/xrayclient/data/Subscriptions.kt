@@ -61,36 +61,31 @@ object Subscriptions {
         }
     }
 
-    /**
-     * Итог добавления по ссылке: [added] — новые серверы, [existing] — уже были в списке
-     * (сервер и где он: название подписки или null — «Мои серверы»).
-     */
-    class AddResult(val added: Int, val existing: List<Pair<Profile, String?>>)
+    /** Итог добавления по ссылке: [added] — новые серверы, [existing] — уже были в «Моих серверах». */
+    class AddResult(val added: Int, val existing: List<Profile>, val inSubs: Int)
 
     /**
      * Добавить одиночную ссылку (vless://… и т.п.) или несколько ссылок построчно.
-     * Сервер с теми же адресом, портом, ключом и транспортом, что уже есть (в подписке или
-     * в «Моих серверах»), не добавляется: у него тот же id, и список показал бы только один из
-     * двух — раньше такая ссылка «добавлялась», но в «Моих серверах» не появлялась.
+     * Повтор в «Моих серверах» не добавляется. Сервер, который уже есть в подписке, добавляется
+     * копией в «Мои серверы» (как на Windows): так он останется, даже если подписка его уберёт.
+     * [AddResult.inSubs] — сколько из добавленных есть и в подписках.
      */
     fun addLinks(text: String): AddResult {
         val parsed = LinkParser.parseMany(text).distinctBy { it.id }
-        val have = AppStore.profiles.value.associateBy { it.id }
-        val (dup, fresh) = parsed.partition { it.id in have }
-        val d = AppStore.data.value
-        val existing = dup.map { p ->
-            val old = have.getValue(p.id)
-            old to old.subscriptionId?.let { sid -> d.subscriptions.firstOrNull { it.id == sid }?.name ?: "?" }
-        }
-        AppLog.i(TAG, "Добавление ссылок вручную: распознано ${parsed.size}, новых ${fresh.size}, уже есть ${dup.size}")
+        val all = AppStore.profiles.value
+        val mine = all.filter { it.subscriptionId == null }.associateBy { it.id }
+        val (dup, fresh) = parsed.partition { it.id in mine }
+        val inSubs = fresh.count { p -> all.any { it.id == p.id && it.subscriptionId != null } }
+        AppLog.i(TAG, "Добавление ссылок вручную: распознано ${parsed.size}, новых ${fresh.size} (из них есть в подписках $inSubs), уже есть ${dup.size}")
         if (fresh.isNotEmpty()) {
             AppStore.update { s -> s.copy(profiles = s.profiles + fresh.map { StoredProfile(it.link, null) }) }
         }
-        return AddResult(fresh.size, existing)
+        return AddResult(fresh.size, dup.map { mine.getValue(it.id) }, inSubs)
     }
 
+    /** Удалить сервер из «Моих серверов»; такой же сервер в подписке остаётся. */
     fun removeProfile(id: String) = AppStore.update { d ->
-        d.copy(profiles = d.profiles.filter { s -> LinkParser.parse(s.link)?.id != id })
+        d.copy(profiles = d.profiles.filter { s -> s.subscriptionId != null || LinkParser.parse(s.link)?.id != id })
     }
 
     private suspend fun download(url: String): Pair<String, SubscriptionInfo?> = withContext(Dispatchers.IO) {

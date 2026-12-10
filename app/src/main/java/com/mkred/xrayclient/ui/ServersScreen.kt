@@ -127,7 +127,7 @@ fun ServersScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
                     }
                 }
             }
-            val hidden = all.size - profiles.size
+            val hidden = all.distinctBy { it.id }.size - profiles.size
             if (hidden > 0) {
                 item {
                     Text(

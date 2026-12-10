@@ -142,7 +142,7 @@ private fun SourcesList(vm: MainViewModel, onOpenSub: (String) -> Unit, onOpenSe
 
         Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             StatTile("${usable.size}", "в работе", Modifier.weight(1f), C.AccentText)
-            StatTile("${all.size}", "всего серверов", Modifier.weight(1f))
+            StatTile("${all.distinctBy { it.id }.size}", "всего серверов", Modifier.weight(1f))
             StatTile("$sources", sourcesWord(sources), Modifier.weight(1f))
         }
 
@@ -189,7 +189,7 @@ private fun SourcesList(vm: MainViewModel, onOpenSub: (String) -> Unit, onOpenSe
                 manual.forEachIndexed { i, p ->
                     if (i > 0) Divider()
                     val on = usable.any { it.id == p.id }
-                    ListRow(onClick = { onOpenServer(p.id) }) {
+                    ListRow(onClick = { onOpenServer(MANUAL_KEY + p.id) }) {
                         ProtocolBadge(p.protocol, 40.dp)
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(p.name, fontSize = T.t16, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, color = if (on) C.Text else C.Muted)
@@ -456,6 +456,9 @@ private fun SubscriptionDetail(
     )
 }
 
+/** Ключ экрана сервера из «Моих серверов»: у копии сервера подписки тот же id. */
+private const val MANUAL_KEY = "m:"
+
 // =====================================================================
 // F2b · экран сервера
 // =====================================================================
@@ -473,7 +476,10 @@ private fun ServerDetail(vm: MainViewModel, id: String, onToggleVpn: () -> Unit,
     val usage by Stats.usage.collectAsStateWithLifecycle()
     val context = LocalContext.current
 
-    val p = all.firstOrNull { it.id == id }
+    // «m:<id>» — копия в «Моих серверах», просто id — сервер подписки (у копии тот же id)
+    val manualKey = id.startsWith(MANUAL_KEY)
+    val sid = id.removePrefix(MANUAL_KEY)
+    val p = all.firstOrNull { it.id == sid && (it.subscriptionId == null) == manualKey } ?: all.firstOrNull { it.id == sid }
     if (p == null) {
         LaunchedEffect(Unit) { onBack() }
         return
