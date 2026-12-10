@@ -54,7 +54,7 @@ fun QrDialog(title: String, text: String, onClose: () -> Unit) {
                 }
                 Text(
                     "Отсканируйте в любом клиенте Xray/v2ray. В ссылке есть ключ доступа — не показывайте её посторонним.",
-                    fontSize = 12.sp, color = C.Muted, modifier = Modifier.fillMaxWidth(),
+                    fontSize = T.t12, color = C.Muted, modifier = Modifier.fillMaxWidth(),
                 )
             }
         },

@@ -163,7 +163,7 @@ fun PriorityBlocksList(vm: MainViewModel, modifier: Modifier) {
                 modifier = Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null, placementSpec = slideSpec).padding(bottom = 12.dp),
                 text = "Нажмите на блок, чтобы изменить или удалить его. «Любой рабочий» всегда последний. " +
                     "На блок выше возвращаемся после 2 успешных проверок подряд.",
-                fontSize = 12.sp, color = C.Muted,
+                fontSize = T.t12, color = C.Muted,
             )
         }
     }
@@ -252,18 +252,18 @@ private fun BlockCard(
                 Modifier.size(28.dp).clip(RoundedCornerShape(8.dp)).background(if (active) C.Accent else C.Chip),
                 contentAlignment = Alignment.Center,
             ) {
-                Text("${index + 1}", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = if (active) C.Bg else C.Text)
+                Text("${index + 1}", fontWeight = FontWeight.Bold, fontSize = T.t14, color = if (active) C.Bg else C.Text)
             }
             Column(Modifier.weight(1f)) {
                 val typeLabel = if (Blocks.isAny(block)) "ЗАКРЕПЛЁН" else block.type.title.uppercase()
                 // Всегда одна строка: на узком экране обрезается тип, а состояние видно целиком.
                 // У активного блока состояния нет — его и так видно по зелёной карточке
                 Row {
-                    Text(typeLabel, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = status.color, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                    if (status != BlockStatus.ACTIVE) Text(" · ${status.label}", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = status.color, maxLines = 1, softWrap = false)
+                    Text(typeLabel, fontSize = T.t11, fontWeight = FontWeight.SemiBold, color = status.color, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                    if (status != BlockStatus.ACTIVE) Text(" · ${status.label}", fontSize = T.t11, fontWeight = FontWeight.SemiBold, color = status.color, maxLines = 1, softWrap = false)
                 }
                 Text(
-                    title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    title, fontSize = T.t16, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     color = if (status == BlockStatus.NO_WORKING || status == BlockStatus.SKIPPED) C.Muted else C.Text,
                 )
             }
@@ -320,8 +320,8 @@ private fun BlockFoot(block: PriorityBlock, cur: Profile?, best: Profile?, serve
         else -> null
     }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(left, fontSize = 13.sp, color = C.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-        right?.let { (t, c) -> Text(t, fontSize = 13.sp, color = c, fontWeight = if (cur != null) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1) }
+        Text(left, fontSize = T.t13, color = C.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        right?.let { (t, c) -> Text(t, fontSize = T.t13, color = c, fontWeight = if (cur != null) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1) }
     }
 }
 
@@ -378,8 +378,8 @@ fun AddBlockDialog(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Box(Modifier.align(Alignment.CenterHorizontally).size(40.dp, 4.dp).clip(RoundedCornerShape(50)).background(C.Border))
-                Text("Новый блок", fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                Text(hint, fontSize = 13.sp, color = C.Muted)
+                Text("Новый блок", fontSize = T.t20, fontWeight = FontWeight.Bold)
+                Text(hint, fontSize = T.t13, color = C.Muted)
                 items.forEach { (type, desc, icon) ->
                     Row(
                         Modifier
@@ -397,8 +397,8 @@ fun AddBlockDialog(
                             Icon(icon, contentDescription = null, tint = C.AccentText, modifier = Modifier.size(20.dp))
                         }
                         Column(Modifier.weight(1f)) {
-                            Text(type.title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                            Text(desc, fontSize = 12.sp, color = C.Muted)
+                            Text(type.title, fontSize = T.t16, fontWeight = FontWeight.SemiBold)
+                            Text(desc, fontSize = T.t12, color = C.Muted)
                         }
                     }
                 }
@@ -447,8 +447,8 @@ fun BlockEditorDialog(
             Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = onClose) { Text("Отмена", color = C.Muted) }
                 Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(b.type.title.uppercase(), fontSize = 10.sp, color = C.AccentText, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                    Text(if (isNew) "Новый блок" else "Настройка блока", fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                    Text(b.type.title.uppercase(), fontSize = T.t11, color = C.AccentText, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    Text(if (isNew) "Новый блок" else "Настройка блока", fontSize = T.t20, fontWeight = FontWeight.Bold)
                 }
                 TextButton(onClick = { onSave(b); onClose() }, enabled = valid) {
                     Text("Сохранить", color = if (valid) C.AccentText else C.Muted)
@@ -465,7 +465,7 @@ fun BlockEditorDialog(
 
                 if (needsWords) {
                     // Слова плашками, как «Исключать по словам» у подписки: × убирает, «+ слово» добавляет
-                    Text("В названии есть любое из слов", fontSize = 13.sp, color = C.Muted)
+                    Text("В названии есть любое из слов", fontSize = T.t13, color = C.Muted)
                     FlowChips {
                         b.keywords.forEach { w ->
                             Row(
@@ -474,17 +474,17 @@ fun BlockEditorDialog(
                                     .padding(horizontal = 12.dp, vertical = 8.dp),
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
-                                Text(w, fontSize = 13.sp, color = C.AccentText, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                                Text("×", fontSize = 13.sp, color = C.AccentText)
+                                Text(w, fontSize = T.t13, color = C.AccentText, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                                Text("×", fontSize = T.t13, color = C.AccentText)
                             }
                         }
                         Text(
-                            "+ слово", fontSize = 13.sp, color = C.Muted,
+                            "+ слово", fontSize = T.t13, color = C.Muted,
                             modifier = Modifier.clip(RoundedCornerShape(50)).border(BorderStroke(1.dp, Color(0xFF3A3F4A)), RoundedCornerShape(50))
                                 .clickable(role = Role.Button) { addWord = true }.padding(horizontal = 12.dp, vertical = 8.dp),
                         )
                     }
-                    Text("Регистр не важен. Выключенные серверы сюда не попадут.", fontSize = 12.sp, color = C.Muted)
+                    Text("Регистр не важен. Выключенные серверы сюда не попадут.", fontSize = T.t12, color = C.Muted)
                     if (addWord) TextInputDialog(
                         "Сервер подходит, если в названии есть", "",
                         hint = "Например: Нидерланды или Германия. Регистр не важен.",
@@ -494,19 +494,19 @@ fun BlockEditorDialog(
                 }
 
                 if (b.type == BlockType.MOST_STABLE) {
-                    Text("Сколько серверов брать", fontSize = 13.sp, color = C.Muted)
+                    Text("Сколько серверов брать", fontSize = T.t13, color = C.Muted)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf(3, 5, 10).forEach { n ->
                             ChoiceChip("Топ-$n", b.topN == n, Modifier.weight(1f)) { b = b.copy(topN = n) }
                         }
                     }
-                    Text("Нужно хотя бы 3 проверки сервера за сутки — данные берутся из статистики.", fontSize = 12.sp, color = C.Muted)
+                    Text("Нужно хотя бы 3 проверки сервера за сутки — данные берутся из статистики.", fontSize = T.t12, color = C.Muted)
                 }
 
                 if (b.type == BlockType.SERVER) {
                     val subServers = all.filter { it.subscriptionId == b.subscriptionId }
-                    Text("Сервер", fontSize = 13.sp, color = C.Muted)
-                    if (subServers.isEmpty()) Text("В подписке нет серверов", fontSize = 13.sp, color = C.Warn)
+                    Text("Сервер", fontSize = T.t13, color = C.Muted)
+                    if (subServers.isEmpty()) Text("В подписке нет серверов", fontSize = T.t13, color = C.Warn)
                     subServers.forEach { p ->
                         val excluded = usable.none { it.id == p.id }
                         Row(
@@ -523,17 +523,17 @@ fun BlockEditorDialog(
                                 colors = RadioButtonDefaults.colors(selectedColor = C.Accent),
                             )
                             Column(Modifier.weight(1f)) {
-                                Text(p.name, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, color = if (excluded) C.Muted else C.Text)
-                                if (excluded) Text("исключён — в блоке не будет работать", fontSize = 11.sp, color = C.Warn)
+                                Text(p.name, fontSize = T.t14, maxLines = 1, overflow = TextOverflow.Ellipsis, color = if (excluded) C.Muted else C.Text)
+                                if (excluded) Text("исключён — в блоке не будет работать", fontSize = T.t11, color = C.Warn)
                             }
-                            Text(delayText(delays[p.id]), fontSize = 13.sp, color = delayColor(delays[p.id]))
+                            Text(delayText(delays[p.id]), fontSize = T.t13, color = delayColor(delays[p.id]))
                         }
                     }
                 }
 
                 if (b.type != BlockType.SERVER) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Подходят: ${serversWord(preview.size)}" + (pool?.let { " из ${it.size}" } ?: ""), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                        Text("Подходят: ${serversWord(preview.size)}" + (pool?.let { " из ${it.size}" } ?: ""), fontSize = T.t14, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                         val testing = preview.any { it.id in checking }
                         TextButton(onClick = { vm.testProfiles(preview) }, enabled = !testing && preview.isNotEmpty()) {
                             Text(if (testing) "Проверяю…" else "Проверить пинг", color = C.AccentText)
@@ -550,27 +550,27 @@ fun BlockEditorDialog(
                                 Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 11.dp)) {
                                     Text(
                                         if (needsWords) marked(p.name, b.keywords) else androidx.compose.ui.text.AnnotatedString(p.name),
-                                        fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, color = if (ok || d == null) C.Text else C.Muted, modifier = Modifier.weight(1f),
+                                        fontSize = T.t14, maxLines = 1, overflow = TextOverflow.Ellipsis, color = if (ok || d == null) C.Text else C.Muted, modifier = Modifier.weight(1f),
                                     )
                                     if (p.id in checking) PingSpinner() else Text(
                                         if (d != null && d > 0 && !ok) "${d} мс > порога" else delayText(d),
-                                        fontSize = 13.sp,
+                                        fontSize = T.t13,
                                         color = if (d != null && d > 0 && !ok) C.Warn else delayColor(d),
                                     )
                                 }
                             }
-                            if (preview.size > 30) Text("ещё ${preview.size - 30}", fontSize = 12.sp, color = C.Muted, modifier = Modifier.padding(14.dp))
+                            if (preview.size > 30) Text("ещё ${preview.size - 30}", fontSize = T.t12, color = C.Muted, modifier = Modifier.padding(14.dp))
                         }
                     } else if (needsWords) {
                         Text(
                             if (b.keywords.isEmpty()) "Добавьте слово или нажмите на сервер ниже" else "Ни один сервер не подходит",
-                            fontSize = 13.sp, color = C.Muted,
+                            fontSize = T.t13, color = C.Muted,
                         )
                     }
                     // Остальные серверы подписки (или всех подписок): видно, из чего выбирать и какие
                     // слова писать; нажатие дописывает название сервера в слова
                     if (rest.isNotEmpty()) {
-                        Text("Не подходят · ${rest.size}", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        Text("Не подходят · ${rest.size}", fontSize = T.t14, fontWeight = FontWeight.SemiBold)
                         Column(
                             Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(C.Surface)
                                 .border(BorderStroke(1.dp, C.Border), RoundedCornerShape(14.dp)),
@@ -582,22 +582,22 @@ fun BlockEditorDialog(
                                         .heightIn(min = 44.dp).padding(horizontal = 14.dp, vertical = 11.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    Text(p.name, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, color = C.Muted, modifier = Modifier.weight(1f))
-                                    Text("+ в слова", fontSize = 12.sp, color = C.Muted)
+                                    Text(p.name, fontSize = T.t14, maxLines = 1, overflow = TextOverflow.Ellipsis, color = C.Muted, modifier = Modifier.weight(1f))
+                                    Text("+ в слова", fontSize = T.t12, color = C.Muted)
                                 }
                             }
-                            if (rest.size > 50) Text("ещё ${rest.size - 50}", fontSize = 12.sp, color = C.Muted, modifier = Modifier.padding(14.dp))
+                            if (rest.size > 50) Text("ещё ${rest.size - 50}", fontSize = T.t12, color = C.Muted, modifier = Modifier.padding(14.dp))
                         }
                     }
                 }
 
                 // Условия блока
                 Panel {
-                    Text("Условия блока", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Условия блока", fontSize = T.t14, fontWeight = FontWeight.SemiBold)
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text("Только если пинг ниже порога", fontSize = 14.sp)
-                            Text("Серверы медленнее порога не считаются рабочими", fontSize = 12.sp, color = C.Muted)
+                            Text("Только если пинг ниже порога", fontSize = T.t14)
+                            Text("Серверы медленнее порога не считаются рабочими", fontSize = T.t12, color = C.Muted)
                         }
                         Switch(
                             checked = b.maxPingMs != null,
@@ -614,8 +614,8 @@ fun BlockEditorDialog(
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text("Только в мобильной сети", fontSize = 14.sp)
-                            Text("На Wi-Fi блок пропускается", fontSize = 12.sp, color = C.Muted)
+                            Text("Только в мобильной сети", fontSize = T.t14)
+                            Text("На Wi-Fi блок пропускается", fontSize = T.t12, color = C.Muted)
                         }
                         Switch(
                             checked = b.mobileOnly,
@@ -643,7 +643,7 @@ fun BlockEditorDialog(
 private fun SubscriptionPicker(data: AppData, selected: String?, onSelect: (String) -> Unit) {
     var open by remember { mutableStateOf(false) }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text("Подписка", fontSize = 13.sp, color = C.Muted)
+        Text("Подписка", fontSize = T.t13, color = C.Muted)
         Box {
             OutlinedButton(
                 onClick = { open = true },
@@ -679,7 +679,7 @@ fun ChoiceChip(text: String, selected: Boolean, modifier: Modifier, onClick: () 
             .clickable(role = Role.RadioButton, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Text(text, fontSize = 13.sp, color = if (selected) C.AccentText else C.Text)
+        Text(text, fontSize = T.t13, color = if (selected) C.AccentText else C.Text)
     }
 }
 

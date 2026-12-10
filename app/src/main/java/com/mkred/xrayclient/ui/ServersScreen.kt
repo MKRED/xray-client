@@ -54,7 +54,7 @@ fun ServersScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
     val priorityMode = data.mode == SelectionMode.PRIORITY
 
     Column(modifier.fillMaxSize().padding(horizontal = 20.dp)) {
-        Text("Режим", fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 20.dp, bottom = 12.dp))
+        Text("Режим", fontSize = T.t20, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 20.dp, bottom = 12.dp))
 
         ModeSwitch(data.mode, vm::setMode, quality = data.metric == com.mkred.xrayclient.data.Metric.QUALITY)
 
@@ -71,7 +71,7 @@ fun ServersScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
                         else "Выбирается самый быстрый"
                     SelectionMode.ROUTES -> "У каждого маршрута свои серверы"
                 },
-                fontSize = 13.sp, color = C.Muted, modifier = Modifier.weight(1f),
+                fontSize = T.t13, color = C.Muted, modifier = Modifier.weight(1f),
             )
             TextButton(onClick = { vm.testAll() }, enabled = !testing && profiles.isNotEmpty()) {
                 if (testing) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
@@ -104,11 +104,11 @@ fun ServersScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Column(Modifier.weight(1f)) {
-                        Text(p.name, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(p.name, fontSize = T.t16, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(
                             (if (active) "Активен · " else "") +
                                 if (data.metric == com.mkred.xrayclient.data.Metric.QUALITY) qualitySubtitle(p) else p.subtitle,
-                            fontSize = 12.sp, color = C.Muted, maxLines = 1,
+                            fontSize = T.t12, color = C.Muted, maxLines = 1,
                         )
                     }
                     MetricValue(p)
@@ -132,7 +132,7 @@ fun ServersScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
                 item {
                     Text(
                         "Не используется серверов: $hidden (исключены или подписка выключена). Настроить и добавить новые — на вкладке «Источники».",
-                        fontSize = 12.sp, color = C.Muted, modifier = Modifier.padding(vertical = 4.dp),
+                        fontSize = T.t12, color = C.Muted, modifier = Modifier.padding(vertical = 4.dp),
                     )
                 }
             }
@@ -171,7 +171,7 @@ fun ModeSwitch(mode: SelectionMode, onChange: (SelectionMode) -> Unit, quality: 
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    label, fontSize = 12.sp, maxLines = 1, softWrap = false,
+                    label, fontSize = T.t12, maxLines = 1, softWrap = false,
                     fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal,
                     color = if (sel) C.Text else if (available) C.Muted else C.Border,
                 )

@@ -67,7 +67,7 @@ fun MetricValue(p: Profile, big: Boolean = false) {
         QualityPill(Quality.of(p, delays, speeds, buckets), big)
     } else {
         val d = delays[p.id]
-        Text(delayText(d), fontSize = if (big) 14.sp else 13.sp, fontWeight = FontWeight.SemiBold, color = delayColor(d))
+        Text(delayText(d), fontSize = if (big) T.t14 else T.t13, fontWeight = FontWeight.SemiBold, color = delayColor(d))
     }
 }
 
@@ -106,7 +106,7 @@ fun QualityPill(q: QualityInfo, big: Boolean = false) {
     ) {
         Text(
             q.label,
-            fontSize = if (big) 15.sp else 14.sp,
+            fontSize = if (big) T.t16 else T.t14,
             fontWeight = FontWeight.Bold,
             color = if (q.complete && q.score > 0) C.Bg else color,
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
@@ -132,7 +132,7 @@ fun QualityRing(q: QualityInfo, size: Dp = 104.dp) {
         }
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text(q.label, fontSize = (size.value * 0.28f).sp, fontWeight = FontWeight.Bold)
-            Text(if (q.complete) "из 100" else "из 50", fontSize = 11.sp, color = C.Muted)
+            Text(if (q.complete) "из 100" else "из 50", fontSize = T.t11, color = C.Muted)
         }
     }
 }
@@ -142,9 +142,9 @@ fun QualityRing(q: QualityInfo, size: Dp = 104.dp) {
 fun QualityPart(label: String, value: String, pts: Int, max: Int, color: Color, fraction: Float) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(label, fontSize = 14.sp, modifier = Modifier.weight(1f))
-            Text(value, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-            Text("$pts / $max", fontSize = 12.sp, color = C.Muted, modifier = Modifier.widthIn(min = 52.dp), textAlign = TextAlign.End)
+            Text(label, fontSize = T.t14, modifier = Modifier.weight(1f))
+            Text(value, fontSize = T.t16, fontWeight = FontWeight.Bold)
+            Text("$pts / $max", fontSize = T.t12, color = C.Muted, modifier = Modifier.widthIn(min = 52.dp), textAlign = TextAlign.End)
         }
         LinearProgressIndicator(
             progress = { fraction.coerceIn(0f, 1f) },

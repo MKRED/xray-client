@@ -100,7 +100,7 @@ fun HomeScreen(vm: MainViewModel, onToggle: () -> Unit, onOpenServers: () -> Uni
         verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
         Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(stringResource(R.string.app_name), fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            Text(stringResource(R.string.app_name), fontSize = T.t20, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
             IconButton(onClick = { vm.refreshSubscriptions() }, enabled = !busy) {
                 if (busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                 else Icon(Icons.Refresh, contentDescription = "Обновить подписки", tint = C.Text)
@@ -121,7 +121,7 @@ fun HomeScreen(vm: MainViewModel, onToggle: () -> Unit, onOpenServers: () -> Uni
                     VpnStatus.CONNECTING -> "Подключение…"
                     VpnStatus.DISCONNECTED -> "Отключено"
                 },
-                fontSize = 26.sp,
+                fontSize = T.t26,
                 fontWeight = FontWeight.Bold,
                 color = if (on) C.AccentText else C.Text,
             )
@@ -133,7 +133,7 @@ fun HomeScreen(vm: MainViewModel, onToggle: () -> Unit, onOpenServers: () -> Uni
                     profiles.isEmpty() -> "Добавьте подписку или сервер на вкладке «Источники»"
                     else -> "Нажмите, чтобы подключиться"
                 },
-                fontSize = 14.sp,
+                fontSize = T.t14,
                 color = if (!on && !connecting && vpn.message != null) C.Error else C.Muted,
             )
         }
@@ -146,7 +146,7 @@ fun HomeScreen(vm: MainViewModel, onToggle: () -> Unit, onOpenServers: () -> Uni
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Icon(Icons.Bolt, contentDescription = null, tint = C.AccentText, modifier = Modifier.size(16.dp))
-            Text(modeLabel(data.mode, data.metric == com.mkred.xrayclient.data.Metric.QUALITY), color = C.AccentText, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            Text(modeLabel(data.mode, data.metric == com.mkred.xrayclient.data.Metric.QUALITY), color = C.AccentText, fontSize = T.t13, fontWeight = FontWeight.SemiBold)
         }
 
         auto?.takeIf { on && !routes && data.autoCheck && data.metric == com.mkred.xrayclient.data.Metric.QUALITY }?.let { a -> AutoStatusChip(a) }
@@ -167,11 +167,11 @@ fun HomeScreen(vm: MainViewModel, onToggle: () -> Unit, onOpenServers: () -> Uni
             Column(Modifier.weight(1f)) {
                 Text(
                     shown?.name ?: if (data.mode == SelectionMode.MANUAL) "Сервер не выбран" else "Выбирается автоматически",
-                    fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    fontSize = T.t16, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
                 Text(
                     shown?.subtitle ?: "Серверов: ${profiles.size}",
-                    fontSize = 13.sp, color = C.Muted,
+                    fontSize = T.t13, color = C.Muted,
                 )
             }
             shown?.let { MetricValue(it, big = true) }
@@ -219,7 +219,7 @@ private fun PowerButton(on: Boolean, connecting: Boolean, onClick: () -> Unit, m
                     connecting -> "Отмена"
                     else -> "Подключить"
                 },
-                fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+                fontSize = T.t14, fontWeight = FontWeight.SemiBold,
                 color = if (on) C.AccentText else C.Muted,
             )
         }
@@ -278,7 +278,7 @@ fun UpdateAction(progress: com.mkred.xrayclient.update.Updater.Progress?, onInst
                 f != null -> "Скачивание: ${(f * 100).toInt()}% · ${mb(progress.done)} из ${mb(progress.total)} МБ"
                 else -> "Скачивание: ${mb(progress.done)} МБ"
             },
-            fontSize = 12.sp, color = C.Muted, modifier = Modifier.weight(1f),
+            fontSize = T.t12, color = C.Muted, modifier = Modifier.weight(1f),
         )
         if (!done) {
             androidx.compose.material3.TextButton(onClick = onCancel) { Text("Отменить", color = C.Text) }
@@ -327,7 +327,7 @@ private fun AutoStatusChip(a: com.mkred.xrayclient.core.AutoStatus) {
         }
         Text(
             if (kind == com.mkred.xrayclient.core.AutoStatus.Kind.OK) "${a.text} · $ago" else a.text,
-            fontSize = 13.sp, color = fg,
+            fontSize = T.t13, color = fg,
         )
     }
 }
