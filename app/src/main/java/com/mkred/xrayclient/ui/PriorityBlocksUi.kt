@@ -248,10 +248,11 @@ private fun BlockCard(
             }
             Column(Modifier.weight(1f)) {
                 val typeLabel = if (Blocks.isAny(block)) "ЗАКРЕПЛЁН" else block.type.title.uppercase()
-                // Всегда одна строка: на узком экране обрезается тип, а состояние («АКТИВЕН») видно целиком
+                // Всегда одна строка: на узком экране обрезается тип, а состояние видно целиком.
+                // У активного блока состояния нет — его и так видно по зелёной карточке
                 Row {
                     Text(typeLabel, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = status.color, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                    Text(" · ${status.label}", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = status.color, maxLines = 1, softWrap = false)
+                    if (status != BlockStatus.ACTIVE) Text(" · ${status.label}", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = status.color, maxLines = 1, softWrap = false)
                 }
                 Text(
                     title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
