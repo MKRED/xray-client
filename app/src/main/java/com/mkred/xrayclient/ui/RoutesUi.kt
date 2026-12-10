@@ -349,10 +349,6 @@ private fun RouteEditorDialog(vm: MainViewModel, routeId: String, onClose: () ->
     var editing by remember { mutableStateOf<Pair<PriorityBlock, Boolean>?>(null) }
     // Последний перемещённый блок и номер нажатия — для зелёной рамки, как в «Приоритете»
     var moved by remember { mutableStateOf<Pair<String, Int>?>(null) }
-    fun moveBlock(id: String, delta: Int) {
-        moved = id to ((moved?.second ?: 0) + 1)
-        upd { it.copy(blocks = it.blocks.moved(id, delta)) }
-    }
     var confirmDelete by remember { mutableStateOf(false) }
     val now = routeNow(r, vpn, delays)
     val mobile = remember(data) { NetworkState.isMobile() }
@@ -360,6 +356,11 @@ private fun RouteEditorDialog(vm: MainViewModel, routeId: String, onClose: () ->
     /** Изменить маршрут по его текущему состоянию, а не по снимку на момент открытия окна. */
     fun upd(f: (AppRoute) -> AppRoute) {
         vm.data.value.routes.firstOrNull { it.id == routeId }?.let { vm.saveRoute(f(it)) }
+    }
+
+    fun moveBlock(id: String, delta: Int) {
+        moved = id to ((moved?.second ?: 0) + 1)
+        upd { it.copy(blocks = it.blocks.moved(id, delta)) }
     }
 
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
