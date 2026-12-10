@@ -120,7 +120,7 @@ private fun SourcesList(vm: MainViewModel, onOpenSub: (String) -> Unit, onOpenSe
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         Row(Modifier.fillMaxWidth().padding(top = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("Источники", fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            Text("Источники", fontSize = T.t20, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
             SquareButton(onClick = { vm.refreshSubscriptions() }, enabled = !busy && data.subscriptions.isNotEmpty(), description = "Обновить все") {
                 if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = C.AccentText)
                 else Icon(Icons.Refresh, contentDescription = null, tint = C.AccentText, modifier = Modifier.size(20.dp))
@@ -142,7 +142,7 @@ private fun SourcesList(vm: MainViewModel, onOpenSub: (String) -> Unit, onOpenSe
 
         Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             StatTile("${usable.size}", "в работе", Modifier.weight(1f), C.AccentText)
-            StatTile("${all.size}", "всего серверов", Modifier.weight(1f))
+            StatTile("${all.distinctBy { it.id }.size}", "всего серверов", Modifier.weight(1f))
             StatTile("$sources", sourcesWord(sources), Modifier.weight(1f))
         }
 
@@ -159,17 +159,17 @@ private fun SourcesList(vm: MainViewModel, onOpenSub: (String) -> Unit, onOpenSe
                     ListRow(onClick = { onOpenSub(s.id) }) {
                         Monogram(s.name, s.enabled, statusDot = true)
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            Text(s.name, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, color = if (s.enabled) C.Text else C.Muted)
+                            Text(s.name, fontSize = T.t16, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, color = if (s.enabled) C.Text else C.Muted)
                             val info = s.info?.takeIf { it.total > 0 }
                             when {
-                                s.lastError != null -> Text("ошибка: ${s.lastError}", fontSize = 12.sp, color = C.Error, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                s.lastError != null -> Text("ошибка: ${s.lastError}", fontSize = T.t12, color = C.Error, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 info != null -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     TrafficBar((info.upload + info.download).toFloat() / info.total, Modifier.weight(1f).height(4.dp))
-                                    Text("${formatBytes(info.upload + info.download)} / ${formatBytes(info.total)}", fontSize = 11.sp, color = C.Muted)
+                                    Text("${formatBytes(info.upload + info.download)} / ${formatBytes(info.total)}", fontSize = T.t11, color = C.Muted)
                                 }
                                 else -> Text(
                                     (if (s.enabled) "$active из $count" else serversWord(count)) + " · " + updatedText(s.updatedAt),
-                                    fontSize = 12.sp, color = if (s.enabled) C.Muted else Dim,
+                                    fontSize = T.t12, color = if (s.enabled) C.Muted else Dim,
                                 )
                             }
                         }
@@ -189,11 +189,11 @@ private fun SourcesList(vm: MainViewModel, onOpenSub: (String) -> Unit, onOpenSe
                 manual.forEachIndexed { i, p ->
                     if (i > 0) Divider()
                     val on = usable.any { it.id == p.id }
-                    ListRow(onClick = { onOpenServer(p.id) }) {
+                    ListRow(onClick = { onOpenServer(MANUAL_KEY + p.id) }) {
                         ProtocolBadge(p.protocol, 40.dp)
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(p.name, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, color = if (on) C.Text else C.Muted)
-                            Text(securityText(p) + " · " + metricText(p), fontSize = 12.sp, color = if (on) C.Muted else Dim)
+                            Text(p.name, fontSize = T.t16, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, color = if (on) C.Text else C.Muted)
+                            Text(securityText(p) + " · " + metricText(p), fontSize = T.t12, color = if (on) C.Muted else Dim)
                         }
                         if (!on) Pill("выкл")
                         Icon(Icons.Chevron, contentDescription = null, tint = Dim, modifier = Modifier.size(18.dp))
@@ -204,7 +204,7 @@ private fun SourcesList(vm: MainViewModel, onOpenSub: (String) -> Unit, onOpenSe
 
         Text(
             "«+» вверху — добавить подписку или сервер. Нажмите на строку — откроются серверы, исключения, трафик и действия.",
-            fontSize = 12.sp, color = Dim, modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp),
+            fontSize = T.t12, color = Dim, modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp),
         )
     }
 
@@ -262,7 +262,7 @@ private fun SubscriptionDetail(
     val usable by vm.usable.collectAsStateWithLifecycle()
     val delays by vm.delays.collectAsStateWithLifecycle()
     val busy by vm.busy.collectAsStateWithLifecycle()
-    val testing by vm.testing.collectAsStateWithLifecycle()
+    val checking by vm.checking.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val sub = data.subscriptions.firstOrNull { it.id == subId }
     if (sub == null) {
@@ -291,13 +291,13 @@ private fun SubscriptionDetail(
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             Monogram(sub.name, sub.enabled, size = 56.dp)
             Column(Modifier.weight(1f)) {
-                Text(sub.name, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Text(maskUrl(sub.url), fontSize = 12.sp, color = C.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(sub.name, fontSize = T.t20, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(maskUrl(sub.url), fontSize = T.t12, color = C.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             AppSwitch(sub.enabled) { vm.setSubscriptionEnabled(sub.id, it) }
         }
         if (!sub.enabled) {
-            Text("Подписка выключена: её серверы обновляются, но не используются для подключения.", fontSize = 12.sp, color = C.Warn)
+            Text("Подписка выключена: её серверы обновляются, но не используются для подключения.", fontSize = T.t12, color = C.Warn)
         }
 
         Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -315,17 +315,17 @@ private fun SubscriptionDetail(
             val used = info.upload + info.download
             Panel {
                 Row {
-                    Text("Трафик", fontSize = 13.sp, modifier = Modifier.weight(1f))
+                    Text("Трафик", fontSize = T.t13, modifier = Modifier.weight(1f))
                     Text(
                         "${formatBytes(used)} из ${formatBytes(info.total)}" + daysLeft(info.expire),
-                        fontSize = 13.sp, color = C.Muted,
+                        fontSize = T.t13, color = C.Muted,
                     )
                 }
                 TrafficBar(used.toFloat() / info.total, Modifier.fillMaxWidth().height(6.dp))
             }
         }
         sub.lastError?.let {
-            Text("Последнее обновление не удалось: $it", fontSize = 12.sp, color = C.Error)
+            Text("Последнее обновление не удалось: $it", fontSize = T.t12, color = C.Error)
         }
 
         Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -340,8 +340,8 @@ private fun SubscriptionDetail(
         Panel {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("Разрешить тест скорости", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                    Text("Выключите, если у подписки лимит трафика", fontSize = 12.sp, color = C.Muted)
+                    Text("Разрешить тест скорости", fontSize = T.t14, fontWeight = FontWeight.SemiBold)
+                    Text("Выключите, если у подписки лимит трафика", fontSize = T.t12, color = C.Muted)
                 }
                 AppSwitch(sub.speedTestAllowed) { vm.setSpeedTestAllowed(sub.id, it) }
             }
@@ -357,12 +357,12 @@ private fun SubscriptionDetail(
                         .padding(horizontal = 12.dp, vertical = 8.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Text(w, fontSize = 13.sp, color = C.Error)
-                    Text("×", fontSize = 13.sp, color = C.Error)
+                    Text(w, fontSize = T.t13, color = C.Error)
+                    Text("×", fontSize = T.t13, color = C.Error)
                 }
             }
             Text(
-                "+ слово", fontSize = 13.sp, color = C.Muted,
+                "+ слово", fontSize = T.t13, color = C.Muted,
                 modifier = Modifier.clip(RoundedCornerShape(50)).border(BorderStroke(1.dp, Color(0xFF3A3F4A)), RoundedCornerShape(50))
                     .clickable(role = Role.Button) { addWord = true }.padding(horizontal = 12.dp, vertical = 8.dp),
             )
@@ -371,11 +371,12 @@ private fun SubscriptionDetail(
         // ---- серверы ----
         Row(verticalAlignment = Alignment.CenterVertically) {
             SectionLabel("СЕРВЕРЫ · ${servers.size}", Modifier.weight(1f))
+            val testing = active.any { it.id in checking }
             TextButton(onClick = { vm.testProfiles(active) }, enabled = !testing && active.isNotEmpty()) {
-                Text(if (testing) "…" else "Пинг", color = C.AccentText, fontSize = 13.sp)
+                Text(if (testing) "Проверяю…" else "Пинг", color = C.AccentText, fontSize = T.t13)
             }
             TextButton(onClick = { confirmSpeed = true }, enabled = run == null && sub.speedTestAllowed && active.isNotEmpty()) {
-                Text("Скорость", color = if (sub.speedTestAllowed) C.AccentText else C.Muted, fontSize = 13.sp)
+                Text("Скорость", color = if (sub.speedTestAllowed) C.AccentText else C.Muted, fontSize = T.t13)
             }
         }
         run?.takeIf { r -> r.ids.any { id -> servers.any { it.id == id } } }?.let { r -> SpeedRunPanel(r, onStop = { vm.stopSpeedTest() }) }
@@ -390,7 +391,7 @@ private fun SubscriptionDetail(
                     val on = byWord == null && !manualOff
                     ListRow(onClick = { onOpenServer(p.id) }, vertical = 10.dp) {
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(p.name, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, color = if (on && sub.enabled) C.Text else Dim)
+                            Text(p.name, fontSize = T.t14, maxLines = 1, overflow = TextOverflow.Ellipsis, color = if (on && sub.enabled) C.Text else Dim)
                             Text(
                                 when {
                                     byWord != null -> "скрыт словом «$byWord»"
@@ -400,7 +401,7 @@ private fun SubscriptionDetail(
                                     qualityMode -> qualitySubtitle(p)
                                     else -> securityText(p)
                                 },
-                                fontSize = 11.sp,
+                                fontSize = T.t11,
                                 color = when {
                                     byWord != null -> C.Warn
                                     manualOff -> Dim
@@ -413,7 +414,8 @@ private fun SubscriptionDetail(
                             if (run?.currentId == p.id) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 3.dp, color = C.Accent)
                             else MetricValue(p)
                         }
-                        AppSwitch(on, enabled = byWord == null, small = true) { vm.setExcluded(listOf(p.id), !it) }
+                        // Включить и выключить сервер — на его экране, здесь только переход, как у подписок
+                        Icon(Icons.Chevron, contentDescription = null, tint = Dim, modifier = Modifier.size(18.dp))
                     }
                 }
             }
@@ -454,6 +456,9 @@ private fun SubscriptionDetail(
     )
 }
 
+/** Ключ экрана сервера из «Моих серверов»: у копии сервера подписки тот же id. */
+private const val MANUAL_KEY = "m:"
+
 // =====================================================================
 // F2b · экран сервера
 // =====================================================================
@@ -465,13 +470,16 @@ private fun ServerDetail(vm: MainViewModel, id: String, onToggleVpn: () -> Unit,
     val usable by vm.usable.collectAsStateWithLifecycle()
     val delays by vm.delays.collectAsStateWithLifecycle()
     val vpn by vm.vpn.collectAsStateWithLifecycle()
-    val testing by vm.testing.collectAsStateWithLifecycle()
+    val checking by vm.checking.collectAsStateWithLifecycle()
     val pings by Stats.pings.collectAsStateWithLifecycle()
     val buckets by Stats.buckets.collectAsStateWithLifecycle()
     val usage by Stats.usage.collectAsStateWithLifecycle()
     val context = LocalContext.current
 
-    val p = all.firstOrNull { it.id == id }
+    // «m:<id>» — копия в «Моих серверах», просто id — сервер подписки (у копии тот же id)
+    val manualKey = id.startsWith(MANUAL_KEY)
+    val sid = id.removePrefix(MANUAL_KEY)
+    val p = all.firstOrNull { it.id == sid && (it.subscriptionId == null) == manualKey } ?: all.firstOrNull { it.id == sid }
     if (p == null) {
         LaunchedEffect(Unit) { onBack() }
         return
@@ -512,17 +520,17 @@ private fun ServerDetail(vm: MainViewModel, id: String, onToggleVpn: () -> Unit,
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             ProtocolBadge(p.protocol, 56.dp)
             Column(Modifier.weight(1f)) {
-                Text(p.name, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(p.name, fontSize = T.t20, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Text(
                     if (isManual) "Мои серверы · добавлен по ссылке" else "Подписка «${sub?.name ?: "?"}»",
-                    fontSize = 12.sp, color = C.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    fontSize = T.t12, color = C.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
             }
             AppSwitch(p.id !in data.excluded, enabled = byWord == null) { vm.setExcluded(listOf(p.id), !it) }
         }
         when {
-            byWord != null -> Text("Скрыт словом «$byWord» в настройках подписки.", fontSize = 12.sp, color = C.Warn)
-            sub != null && !sub.enabled -> Text("Подписка выключена — сервер сейчас не используется.", fontSize = 12.sp, color = C.Warn)
+            byWord != null -> Text("Скрыт словом «$byWord» в настройках подписки.", fontSize = T.t12, color = C.Warn)
+            sub != null && !sub.enabled -> Text("Подписка выключена — сервер сейчас не используется.", fontSize = T.t12, color = C.Warn)
         }
 
         if (current) {
@@ -532,8 +540,8 @@ private fun ServerDetail(vm: MainViewModel, id: String, onToggleVpn: () -> Unit,
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Box(Modifier.size(10.dp).clip(CircleShape).background(C.Accent))
-                Text("Сейчас подключено через этот сервер", fontSize = 14.sp, color = C.AccentText, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                Text(formatElapsed(now - vpn.connectedAt), fontSize = 12.sp, color = C.Muted)
+                Text("Сейчас подключено через этот сервер", fontSize = T.t14, color = C.AccentText, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                Text(formatElapsed(now - vpn.connectedAt), fontSize = T.t12, color = C.Muted)
             }
         }
 
@@ -551,11 +559,11 @@ private fun ServerDetail(vm: MainViewModel, id: String, onToggleVpn: () -> Unit,
 
         Panel {
             Row {
-                Text("Пинг за последние проверки", fontSize = 13.sp, modifier = Modifier.weight(1f))
-                if (okPts.isNotEmpty()) Text("ср. ${okPts.average().toLong()} · макс ${okPts.max()}", fontSize = 13.sp, color = C.Muted)
+                Text("Пинг за последние проверки", fontSize = T.t13, modifier = Modifier.weight(1f))
+                if (okPts.isNotEmpty()) Text("ср. ${okPts.average().toLong()} · макс ${okPts.max()}", fontSize = T.t13, color = C.Muted)
             }
             if (pts.isEmpty()) {
-                Text("Проверок ещё не было", fontSize = 12.sp, color = C.Muted)
+                Text("Проверок ещё не было", fontSize = T.t12, color = C.Muted)
             } else {
                 LineChart(
                     series = listOf(ChartSeries(pts.map { if (it.delay > 0) it.delay.toFloat() else null }, C.AccentText, 60)),
@@ -577,10 +585,10 @@ private fun ServerDetail(vm: MainViewModel, id: String, onToggleVpn: () -> Unit,
             )
             OutlinedButton(
                 onClick = { vm.testProfiles(listOf(p)) },
-                enabled = !testing,
+                enabled = p.id !in checking,
                 modifier = Modifier.weight(1f).height(48.dp),
                 shape = RoundedCornerShape(14.dp),
-            ) { Text(if (testing) "Проверяю…" else "Проверить пинг", color = C.Text) }
+            ) { Text(if (p.id in checking) "Проверяю…" else "Проверить пинг", color = C.Text) }
         }
 
         // ---- тест скорости ----
@@ -597,15 +605,15 @@ private fun ServerDetail(vm: MainViewModel, id: String, onToggleVpn: () -> Unit,
             )
             Text(
                 if (!allowed) "Тест скорости запрещён в настройках подписки" else "≈ ${data.speedTestMb} МБ трафика · 5–15 секунд",
-                fontSize = 12.sp, color = Dim, modifier = Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                fontSize = T.t12, color = Dim, modifier = Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.Center,
             )
         }
         val sp = speeds[p.id].orEmpty().takeLast(30)
         if (sp.isNotEmpty()) {
             Panel {
                 Row {
-                    Text("Замеры скорости", fontSize = 13.sp, modifier = Modifier.weight(1f))
-                    sp.lastOrNull()?.let { Text("последний ${agoText(it.ts)}", fontSize = 13.sp, color = C.Muted) }
+                    Text("Замеры скорости", fontSize = T.t13, modifier = Modifier.weight(1f))
+                    sp.lastOrNull()?.let { Text("последний ${agoText(it.ts)}", fontSize = T.t13, color = C.Muted) }
                 }
                 LineChart(
                     series = listOf(ChartSeries(sp.map { if (it.mbps > 0) it.mbps else null }, C.Accent, 30)),
@@ -632,8 +640,8 @@ private fun ServerDetail(vm: MainViewModel, id: String, onToggleVpn: () -> Unit,
             rows.forEachIndexed { i, (k, v) ->
                 if (i > 0) Divider()
                 Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(k, fontSize = 14.sp, color = C.Muted)
-                    Text(v, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f), textAlign = androidx.compose.ui.text.style.TextAlign.End)
+                    Text(k, fontSize = T.t14, color = C.Muted)
+                    Text(v, fontSize = T.t14, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f), textAlign = androidx.compose.ui.text.style.TextAlign.End)
                 }
             }
         }
@@ -657,7 +665,7 @@ private fun ServerDetail(vm: MainViewModel, id: String, onToggleVpn: () -> Unit,
         } else {
             Text(
                 "Сервер из подписки нельзя удалить или переименовать — он вернётся при обновлении. Его можно выключить переключателем вверху.",
-                fontSize = 12.sp, color = Dim,
+                fontSize = T.t12, color = Dim,
             )
         }
         Box(Modifier.height(16.dp))
@@ -682,7 +690,7 @@ private fun TopBar(title: String, onBack: () -> Unit) {
         IconButton(onClick = onBack, modifier = Modifier.padding(end = 4.dp)) {
             Icon(Icons.Back, contentDescription = "Назад", tint = C.Text)
         }
-        Text(title, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+        Text(title, fontSize = T.t20, fontWeight = FontWeight.SemiBold)
     }
 }
 
@@ -713,21 +721,21 @@ private fun StatTile(value: String, label: String, modifier: Modifier, color: Co
         verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
     ) {
         Row(verticalAlignment = Alignment.Bottom) {
-            Text(value, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = color, maxLines = 1)
-            if (suffix.isNotEmpty()) Text(suffix, fontSize = 13.sp, color = C.Muted, modifier = Modifier.padding(bottom = 2.dp))
+            Text(value, fontSize = T.t20, fontWeight = FontWeight.Bold, color = color, maxLines = 1)
+            if (suffix.isNotEmpty()) Text(suffix, fontSize = T.t13, color = C.Muted, modifier = Modifier.padding(bottom = 2.dp))
         }
-        Text(label, fontSize = 11.sp, color = C.Muted, maxLines = 1)
+        Text(label, fontSize = T.t11, color = C.Muted, maxLines = 1)
     }
 }
 
 @Composable
 private fun SectionLabel(text: String, modifier: Modifier = Modifier) {
-    Text(text, fontSize = 12.sp, color = C.Muted, fontWeight = FontWeight.SemiBold, letterSpacing = 0.5.sp, modifier = modifier.padding(start = 4.dp))
+    Text(text, fontSize = T.t12, color = C.Muted, fontWeight = FontWeight.SemiBold, letterSpacing = 0.5.sp, modifier = modifier.padding(start = 4.dp))
 }
 
 @Composable
 private fun EmptyHint(text: String) {
-    Text(text, fontSize = 13.sp, color = C.Muted, modifier = Modifier.padding(horizontal = 4.dp))
+    Text(text, fontSize = T.t13, color = C.Muted, modifier = Modifier.padding(horizontal = 4.dp))
 }
 
 @Composable
@@ -794,7 +802,7 @@ private fun ProtocolBadge(protocol: Protocol, size: androidx.compose.ui.unit.Dp)
 @Composable
 private fun Pill(text: String) {
     Text(
-        text, fontSize = 11.sp, color = C.Muted,
+        text, fontSize = T.t11, color = C.Muted,
         modifier = Modifier.clip(RoundedCornerShape(50)).background(C.Chip).padding(horizontal = 8.dp, vertical = 3.dp),
     )
 }
@@ -840,7 +848,7 @@ private fun ActionTile(label: String, icon: ImageVector, modifier: Modifier, ena
 /** Простой перенос чипов по строкам. */
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-private fun FlowChips(content: @Composable () -> Unit) {
+internal fun FlowChips(content: @Composable () -> Unit) {
     androidx.compose.foundation.layout.FlowRow(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(C.Surface)
             .border(BorderStroke(1.dp, C.Border), RoundedCornerShape(14.dp)).padding(10.dp),
@@ -850,7 +858,7 @@ private fun FlowChips(content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun TextInputDialog(title: String, initial: String, hint: String? = null, onDone: (String) -> Unit, onClose: () -> Unit) {
+internal fun TextInputDialog(title: String, initial: String, hint: String? = null, onDone: (String) -> Unit, onClose: () -> Unit) {
     var text by remember { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(initial, androidx.compose.ui.text.TextRange(initial.length))) }
     val focus = remember { androidx.compose.ui.focus.FocusRequester() }
     // Курсор сразу в поле — клавиатура открывается сама
@@ -956,15 +964,15 @@ private fun SpeedRunPanel(r: com.mkred.xrayclient.core.SpeedRun, onStop: () -> U
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
                     if (r.ids.size > 1) "Проверяем скорость · ${r.index + 1} из ${r.ids.size}" else "Проверяем скорость",
-                    fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = C.AccentText,
+                    fontSize = T.t16, fontWeight = FontWeight.SemiBold, color = C.AccentText,
                 )
                 Text(
                     "скачано ${formatBytes(done)} из ≈${formatBytes(r.plannedBytes)}" +
                         if (r.liveMbps > 0f) " · ${formatMbps(r.liveMbps)}" else "",
-                    fontSize = 12.sp, color = C.Muted,
+                    fontSize = T.t12, color = C.Muted,
                 )
             }
-            OutlinedButton(onClick = onStop, shape = RoundedCornerShape(10.dp)) { Text("Остановить", color = C.Text, fontSize = 13.sp) }
+            OutlinedButton(onClick = onStop, shape = RoundedCornerShape(10.dp)) { Text("Остановить", color = C.Text, fontSize = T.t13) }
         }
         LinearProgressIndicator(
             progress = { if (r.plannedBytes > 0) (done.toFloat() / r.plannedBytes).coerceIn(0f, 1f) else 0f },
@@ -987,7 +995,7 @@ private fun QualityCard(q: com.mkred.xrayclient.core.QualityInfo) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
                     if (q.complete) com.mkred.xrayclient.core.Quality.word(q.score) else "Неполная оценка",
-                    fontSize = 18.sp, fontWeight = FontWeight.Bold, color = qualityColor(q),
+                    fontSize = T.t20, fontWeight = FontWeight.Bold, color = qualityColor(q),
                 )
                 Text(
                     when {
@@ -995,7 +1003,7 @@ private fun QualityCard(q: com.mkred.xrayclient.core.QualityInfo) {
                         !q.complete -> "Скорость измерена ${agoText(q.speedAt)} — устарела, оценка по пингу и стабильности"
                         else -> "Скорость измерена ${agoText(q.speedAt)} пакетом ${q.speedSizeMb} МБ"
                     },
-                    fontSize = 12.sp, color = C.Muted,
+                    fontSize = T.t12, color = C.Muted,
                 )
             }
         }

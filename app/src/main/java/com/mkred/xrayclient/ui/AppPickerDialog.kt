@@ -83,8 +83,8 @@ fun AppPickerDialog(
         ) {
             Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text(title, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                    Text("Выбрано: ${selected.size}", fontSize = 13.sp, color = C.Muted)
+                    Text(title, fontSize = T.t20, fontWeight = FontWeight.Bold)
+                    Text("Выбрано: ${selected.size}", fontSize = T.t13, color = C.Muted)
                 }
                 TextButton(onClick = onCancel) { Text("Отмена", color = C.Muted) }
                 TextButton(onClick = { onDone(selected) }) { Text("Готово", color = C.AccentText) }
@@ -129,14 +129,14 @@ fun AppPickerDialog(
                         ) {
                             AppIcon(app.pkg)
                             Column(Modifier.weight(1f)) {
-                                Text(app.label, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(app.label, fontSize = T.t16, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 val owner = owners[app.pkg]
                                 when {
                                     owner != null && checked ->
-                                        Text("перейдёт из «$owner»", fontSize = 11.sp, color = C.Warn, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text("перейдёт из «$owner»", fontSize = T.t11, color = C.Warn, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     owner != null ->
-                                        Text("сейчас в «$owner»", fontSize = 11.sp, color = C.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    else -> Text(app.pkg, fontSize = 11.sp, color = C.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text("сейчас в «$owner»", fontSize = T.t11, color = C.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    else -> Text(app.pkg, fontSize = T.t11, color = C.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                             }
                             Checkbox(

@@ -57,8 +57,11 @@ object AppStore {
             LinkParser.parse(stored.link)?.let { p ->
                 p.copy(subscriptionId = stored.subscriptionId, name = stored.name ?: p.name)
             }
-        }.distinctBy { it.id }
-        _usable.value = _profiles.value.filterNot { isExcluded(it, value) }
+        // Тот же сервер может быть и в подписке, и в «Моих серверах» (добавлен по ссылке как
+        // копия): в списках показываются оба, у них общий id — общие пинг, статистика и
+        // «выключен вручную». В выбор сервера и в ядро идёт один (первый включённый), как на Windows.
+        }.distinctBy { it.id to it.subscriptionId }
+        _usable.value = _profiles.value.filterNot { isExcluded(it, value) }.distinctBy { it.id }
         if (save) runCatching { JsonFile.write(file, toJson(value).toString()) }
             .onFailure { AppLog.e(TAG, "Не удалось сохранить data.json", it) }
     }

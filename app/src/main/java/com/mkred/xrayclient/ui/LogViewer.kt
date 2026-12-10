@@ -44,7 +44,7 @@ fun LogViewer(vm: MainViewModel, onClose: () -> Unit) {
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Column(Modifier.fillMaxSize().background(C.Bg).systemBarsPadding()) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Лог", fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f).padding(start = 8.dp))
+                Text("Лог", fontSize = T.t20, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f).padding(start = 8.dp))
                 TextButton(onClick = { reload++ }) { Text("Обновить", color = C.AccentText) }
                 TextButton(onClick = { vm.shareLog() }) { Text("Отправить", color = C.AccentText) }
                 TextButton(onClick = onClose) { Text("Закрыть", color = C.Text) }
@@ -58,7 +58,7 @@ fun LogViewer(vm: MainViewModel, onClose: () -> Unit) {
                     Text(
                         line,
                         fontFamily = FontFamily.Monospace,
-                        fontSize = 10.sp,
+                        fontSize = T.t11,
                         color = when {
                             " E " in line || "ПАДЕНИЕ" in line -> C.Error
                             " W " in line -> C.Warn

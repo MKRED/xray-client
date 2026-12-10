@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -60,6 +61,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mkred.xrayclient.core.Blocks
@@ -92,7 +94,6 @@ private fun plural(n: Int, one: String, few: String, many: String): String {
 
 fun appsWord(n: Int) = if (n == 0) "нет приложений" else "$n " + plural(n, "приложение", "приложения", "приложений")
 
-private fun serversCount(n: Int) = "$n " + plural(n, "сервер", "сервера", "серверов")
 
 private fun blocksWord(n: Int) = "$n " + plural(n, "блок", "блока", "блоков") + " серверов"
 
@@ -152,15 +153,15 @@ fun HomeRoutesList(vm: MainViewModel, onOpen: () -> Unit, modifier: Modifier = M
                 HomeRow(Color(r.color), r.name, appsWord(r.apps.size), onOpen) {
                     when (now) {
                         null -> {}
-                        RouteNow.Down -> Text("нет серверов", fontSize = 13.sp, color = C.Error)
-                        is RouteNow.Up -> Text(now.delay?.let { "$it мс" } ?: "—", fontSize = 13.sp, color = delayColor(now.delay))
+                        RouteNow.Down -> Text("нет серверов", fontSize = T.t13, color = C.Error)
+                        is RouteNow.Up -> Text(now.delay?.let { "$it мс" } ?: "—", fontSize = T.t13, color = delayColor(now.delay))
                     }
                 }
                 HorizontalDivider(color = C.Border)
             }
             item(key = "rest") {
                 HomeRow(RestBar, "Остальные", rest?.let(::appsWord) ?: "все остальные приложения", onOpen) {
-                    Text(restName(data), fontSize = 13.sp, color = C.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(restName(data), fontSize = T.t13, color = C.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
@@ -184,8 +185,8 @@ private fun HomeRow(color: Color, name: String, sub: String, onClick: () -> Unit
     ) {
         RouteBar(color)
         Column(Modifier.weight(1f)) {
-            Text(name, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(sub, fontSize = 12.sp, color = C.Muted, maxLines = 1)
+            Text(name, fontSize = T.t16, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(sub, fontSize = T.t12, color = C.Muted, maxLines = 1)
         }
         trailing()
     }
@@ -228,8 +229,8 @@ fun RoutesList(vm: MainViewModel, modifier: Modifier) {
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Column {
-                    Text("Остальные приложения", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                    Text((rest?.let(::appsWord) ?: "Все приложения") + " без маршрута", fontSize = 12.sp, color = C.Muted)
+                    Text("Остальные приложения", fontSize = T.t16, fontWeight = FontWeight.SemiBold)
+                    Text((rest?.let(::appsWord) ?: "Все приложения") + " без маршрута", fontSize = T.t12, color = C.Muted)
                 }
                 val viaRoute = data.routes.any { it.id == data.restRouteId }
                 OptionRow("Напрямую, мимо VPN", !viaRoute) { vm.setRestRoute(null) }
@@ -252,7 +253,7 @@ fun RoutesList(vm: MainViewModel, modifier: Modifier) {
                                 horizontalArrangement = Arrangement.spacedBy(7.dp),
                             ) {
                                 Box(Modifier.width(4.dp).height(14.dp).clip(RoundedCornerShape(2.dp)).background(Color(r.color)))
-                                Text(r.name, fontSize = 13.sp, color = if (sel) C.AccentText else C.Text)
+                                Text(r.name, fontSize = T.t13, color = if (sel) C.AccentText else C.Text)
                             }
                         }
                     }
@@ -276,7 +277,7 @@ private fun OptionRow(text: String, selected: Boolean, enabled: Boolean = true, 
             .padding(horizontal = 12.dp),
         contentAlignment = Alignment.CenterStart,
     ) {
-        Text(text, fontSize = 13.sp, color = if (selected) C.AccentText else if (enabled) C.Text else C.Muted)
+        Text(text, fontSize = T.t13, color = if (selected) C.AccentText else if (enabled) C.Text else C.Muted)
     }
 }
 
@@ -296,16 +297,16 @@ private fun RouteCard(r: AppRoute, now: RouteNow?, onClick: () -> Unit) {
         RouteBar(Color(r.color))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(r.name, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                Text(r.name, fontSize = T.t16, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                 when (now) {
                     null -> {}
                     RouteNow.Down -> Text(
                         "нет серверов · " + if (r.fallback == RouteFallback.DIRECT) "напрямую" else "без интернета",
-                        fontSize = 12.sp, color = C.Error, maxLines = 1,
+                        fontSize = T.t12, color = C.Error, maxLines = 1,
                     )
                     is RouteNow.Up -> Text(
                         now.name + (now.delay?.let { " · $it мс" } ?: ""),
-                        fontSize = 12.sp, color = C.AccentText, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        fontSize = T.t12, color = C.AccentText, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(start = 8.dp),
                     )
                 }
@@ -316,13 +317,13 @@ private fun RouteCard(r: AppRoute, now: RouteNow?, onClick: () -> Unit) {
                     1 -> r.blocks[0].type.title
                     else -> blocksWord(r.blocks.size)
                 },
-                fontSize = 12.sp, color = if (r.blocks.isEmpty()) C.Warn else C.Muted,
+                fontSize = T.t12, color = if (r.blocks.isEmpty()) C.Warn else C.Muted,
             )
             if (r.apps.isEmpty()) {
-                Text("Добавьте приложения", fontSize = 12.sp, color = C.Muted)
+                Text("Добавьте приложения", fontSize = T.t12, color = C.Muted)
             } else Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                 r.apps.take(8).forEach { AppIcon(it, 26.dp) }
-                if (r.apps.size > 8) Text("+${r.apps.size - 8}", fontSize = 12.sp, color = C.Muted, modifier = Modifier.padding(start = 4.dp))
+                if (r.apps.size > 8) Text("+${r.apps.size - 8}", fontSize = T.t12, color = C.Muted, modifier = Modifier.padding(start = 4.dp))
             }
         }
     }
@@ -346,6 +347,8 @@ private fun RouteEditorDialog(vm: MainViewModel, routeId: String, onClose: () ->
     var picking by remember { mutableStateOf(false) }
     var adding by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<Pair<PriorityBlock, Boolean>?>(null) }
+    // Последний перемещённый блок и номер нажатия — для зелёной рамки, как в «Приоритете»
+    var moved by remember { mutableStateOf<Pair<String, Int>?>(null) }
     var confirmDelete by remember { mutableStateOf(false) }
     val now = routeNow(r, vpn, delays)
     val mobile = remember(data) { NetworkState.isMobile() }
@@ -355,17 +358,22 @@ private fun RouteEditorDialog(vm: MainViewModel, routeId: String, onClose: () ->
         vm.data.value.routes.firstOrNull { it.id == routeId }?.let { vm.saveRoute(f(it)) }
     }
 
+    fun moveBlock(id: String, delta: Int) {
+        moved = id to ((moved?.second ?: 0) + 1)
+        upd { it.copy(blocks = it.blocks.moved(id, delta)) }
+    }
+
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Column(Modifier.fillMaxSize().background(C.Bg).systemBarsPadding()) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onClose) { Icon(Icons.Back, contentDescription = "Назад", tint = C.Text) }
-                Text(r.name, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                Text(r.name, fontSize = T.t20, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                 when (now) {
                     null -> {}
-                    RouteNow.Down -> Text("нет серверов", fontSize = 13.sp, color = C.Error, modifier = Modifier.padding(end = 14.dp))
+                    RouteNow.Down -> Text("нет серверов", fontSize = T.t13, color = C.Error, modifier = Modifier.padding(end = 14.dp))
                     is RouteNow.Up -> Text(
                         now.name + (now.delay?.let { " · $it мс" } ?: ""),
-                        fontSize = 13.sp, color = C.AccentText, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        fontSize = T.t13, color = C.AccentText, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(start = 8.dp, end = 14.dp),
                     )
                 }
@@ -412,7 +420,7 @@ private fun RouteEditorDialog(vm: MainViewModel, routeId: String, onClose: () ->
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             AppIcon(pkg, 30.dp)
-                            Text(label, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                            Text(label, fontSize = T.t16, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                             IconButton(onClick = { upd { it.copy(apps = it.apps - pkg) } }) {
                                 Icon(Icons.Close, contentDescription = "Убрать", tint = C.Muted, modifier = Modifier.size(18.dp))
                             }
@@ -435,16 +443,25 @@ private fun RouteEditorDialog(vm: MainViewModel, routeId: String, onClose: () ->
                 if (r.blocks.isEmpty()) {
                     Text(
                         "Блоков нет — работает запасной вариант ниже.",
-                        fontSize = 13.sp, color = C.Warn,
+                        fontSize = T.t13, color = C.Warn,
                     )
                 }
-                r.blocks.forEachIndexed { i, b ->
+                // Блоки одной высоты едут на новое место, как в «Приоритете». Список не прокручивается
+                // сам (его прокручивает весь экран), поэтому высота ограничена, а не бесконечна
+                if (r.blocks.isNotEmpty()) LazyColumn(
+                    Modifier.fillMaxWidth().heightIn(max = 4000.dp),
+                    userScrollEnabled = false,
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                itemsIndexed(r.blocks, key = { _, b -> b.id }) { i, b ->
                     val cands = Blocks.candidates(b, data, usable)
-                    val working = cands.count { Blocks.passes(b, delays[it.id]) }
                     val active = i == activeIdx
                     Row(
                         Modifier
+                            .zIndex(if (moved?.first == b.id) 1f else 0f)
+                            .animateItem(fadeInSpec = null, fadeOutSpec = null, placementSpec = slideSpec)
                             .fillMaxWidth()
+                            .movedGlow(moved?.takeIf { it.first == b.id }?.second ?: 0, 14.dp)
                             .clip(RoundedCornerShape(14.dp))
                             .background(if (active) C.AccentBg else C.Surface)
                             .clickable(role = Role.Button) { editing = b to false }
@@ -456,28 +473,23 @@ private fun RouteEditorDialog(vm: MainViewModel, routeId: String, onClose: () ->
                             Modifier.size(26.dp).clip(RoundedCornerShape(7.dp)).background(if (active) C.Accent else C.Chip),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Text("${i + 1}", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = if (active) C.Bg else C.Text)
+                            Text("${i + 1}", fontWeight = FontWeight.Bold, fontSize = T.t13, color = if (active) C.Bg else C.Text)
                         }
                         Column(Modifier.weight(1f)) {
-                            Text(Blocks.title(b, data, all), fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            Text(
-                                b.type.title + " · " + when {
-                                    active -> "сейчас ${(now as RouteNow.Up).name}"
-                                    cands.isEmpty() -> "ни один сервер не подходит"
-                                    else -> "${serversCount(cands.size)}, рабочих $working"
-                                },
-                                fontSize = 12.sp, color = if (active) C.AccentText else C.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            )
+                            Text(Blocks.title(b, data, all), fontSize = T.t14, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            // Одна строка при любом состоянии, как у блоков «Приоритета»: высота одинаковая
+                            RouteBlockFoot(b, cands, delays, if (active) vpn.routeServers[r.id] else null)
                         }
                         IconButton(
-                            onClick = { upd { it.copy(blocks = it.blocks.moved(b.id, -1)) } },
+                            onClick = { moveBlock(b.id, -1) },
                             enabled = i > 0, modifier = Modifier.size(36.dp),
                         ) { Icon(Icons.Up, contentDescription = "Выше", tint = if (i > 0) C.Muted else C.Border, modifier = Modifier.size(18.dp)) }
                         IconButton(
-                            onClick = { upd { it.copy(blocks = it.blocks.moved(b.id, 1)) } },
+                            onClick = { moveBlock(b.id, 1) },
                             enabled = i < r.blocks.lastIndex, modifier = Modifier.size(36.dp),
                         ) { Icon(Icons.Down, contentDescription = "Ниже", tint = if (i < r.blocks.lastIndex) C.Muted else C.Border, modifier = Modifier.size(18.dp)) }
                     }
+                }
                 }
                 OutlinedButton(
                     onClick = { adding = true },
@@ -571,7 +583,7 @@ private fun List<PriorityBlock>.moved(id: String, delta: Int): List<PriorityBloc
 
 @Composable
 private fun Label(text: String) {
-    Text(text, fontSize = 13.sp, color = C.Muted, modifier = Modifier.padding(top = 8.dp))
+    Text(text, fontSize = T.t13, color = C.Muted, modifier = Modifier.padding(top = 8.dp))
 }
 
 @Composable
@@ -588,8 +600,8 @@ private fun FallbackRow(title: String, sub: String, selected: Boolean, onClick: 
     ) {
         RadioButton(selected = selected, onClick = onClick, colors = RadioButtonDefaults.colors(selectedColor = C.Accent))
         Column(Modifier.weight(1f)) {
-            Text(title, fontSize = 14.sp)
-            Text(sub, fontSize = 12.sp, color = C.Muted)
+            Text(title, fontSize = T.t14)
+            Text(sub, fontSize = T.t12, color = C.Muted)
         }
     }
 }

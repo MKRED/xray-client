@@ -30,7 +30,6 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Switch
@@ -164,7 +163,7 @@ fun PriorityBlocksList(vm: MainViewModel, modifier: Modifier) {
                 modifier = Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null, placementSpec = slideSpec).padding(bottom = 12.dp),
                 text = "Нажмите на блок, чтобы изменить или удалить его. «Любой рабочий» всегда последний. " +
                     "На блок выше возвращаемся после 2 успешных проверок подряд.",
-                fontSize = 12.sp, color = C.Muted,
+                fontSize = T.t12, color = C.Muted,
             )
         }
     }
@@ -185,7 +184,37 @@ fun PriorityBlocksList(vm: MainViewModel, modifier: Modifier) {
 }
 
 /** Перестановка блоков: 0,22 с, быстрый старт и мягкая остановка — как в окне на Windows. */
-private val slideSpec = tween<IntOffset>(220, easing = CubicBezierEasing(0.2f, 0f, 0f, 1f))
+/**
+ * Зелёная рамка у перемещённого блока: держится, пока блок едет, потом за секунду гаснет.
+ * [flash] — номер нажатия: подсветка перезапускается на каждом, 0 — нет подсветки.
+ */
+@Composable
+internal fun Modifier.movedGlow(flash: Int, radius: androidx.compose.ui.unit.Dp): Modifier {
+    val glow = remember { Animatable(0f) }
+    LaunchedEffect(flash) {
+        if (flash > 0) {
+            glow.snapTo(1f)
+            delay(400)
+            glow.animateTo(0f, tween(800, easing = LinearOutSlowInEasing))
+        } else glow.animateTo(0f, tween(200))
+    }
+    return drawWithContent {
+        drawContent()
+        val a = glow.value
+        if (a > 0f) {
+            val w = 2.dp.toPx()
+            drawRoundRect(
+                color = C.Accent.copy(alpha = a),
+                topLeft = Offset(w / 2, w / 2),
+                size = Size(size.width - w, size.height - w),
+                cornerRadius = CornerRadius(radius.toPx() - w / 2),
+                style = Stroke(w),
+            )
+        }
+    }
+}
+
+internal val slideSpec = tween<IntOffset>(220, easing = CubicBezierEasing(0.2f, 0f, 0f, 1f))
 
 @Composable
 private fun BlockCard(
@@ -207,32 +236,10 @@ private fun BlockCard(
 ) {
     val active = status == BlockStatus.ACTIVE
     val shape = RoundedCornerShape(16.dp)
-    // Зелёная рамка у перемещённого блока: держится, пока блок едет, потом за секунду гаснет
-    val glow = remember { Animatable(0f) }
-    LaunchedEffect(flash) {
-        if (flash > 0) {
-            glow.snapTo(1f)
-            delay(400)
-            glow.animateTo(0f, tween(800, easing = LinearOutSlowInEasing))
-        } else glow.animateTo(0f, tween(200))
-    }
     Column(
         modifier
             .fillMaxWidth()
-            .drawWithContent {
-                drawContent()
-                val a = glow.value
-                if (a > 0f) {
-                    val w = 2.dp.toPx()
-                    drawRoundRect(
-                        color = C.Accent.copy(alpha = a),
-                        topLeft = Offset(w / 2, w / 2),
-                        size = Size(size.width - w, size.height - w),
-                        cornerRadius = CornerRadius(16.dp.toPx() - w / 2),
-                        style = Stroke(w),
-                    )
-                }
-            }
+            .movedGlow(flash, 16.dp)
             .clip(shape)
             .background(if (active) C.AccentBg else C.Surface)
             .border(BorderStroke(1.dp, if (active) C.AccentBorder else C.Border), shape)
@@ -240,18 +247,23 @@ private fun BlockCard(
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(Modifier.heightIn(min = 36.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Box(
                 Modifier.size(28.dp).clip(RoundedCornerShape(8.dp)).background(if (active) C.Accent else C.Chip),
                 contentAlignment = Alignment.Center,
             ) {
-                Text("${index + 1}", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = if (active) C.Bg else C.Text)
+                Text("${index + 1}", fontWeight = FontWeight.Bold, fontSize = T.t14, color = if (active) C.Bg else C.Text)
             }
             Column(Modifier.weight(1f)) {
                 val typeLabel = if (Blocks.isAny(block)) "ЗАКРЕПЛЁН" else block.type.title.uppercase()
-                Text("$typeLabel · ${status.label}", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = status.color, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                // Всегда одна строка: на узком экране обрезается тип, а состояние видно целиком.
+                // У активного блока состояния нет — его и так видно по зелёной карточке
+                Row {
+                    Text(typeLabel, fontSize = T.t11, fontWeight = FontWeight.SemiBold, color = status.color, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                    if (status != BlockStatus.ACTIVE) Text(" · ${status.label}", fontSize = T.t11, fontWeight = FontWeight.SemiBold, color = status.color, maxLines = 1, softWrap = false)
+                }
                 Text(
-                    title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    title, fontSize = T.t16, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     color = if (status == BlockStatus.NO_WORKING || status == BlockStatus.SKIPPED) C.Muted else C.Text,
                 )
             }
@@ -265,52 +277,64 @@ private fun BlockCard(
             }
         }
 
-        if (active && working.isNotEmpty()) {
-            Column(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(C.Surface2).padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                working.take(3).forEach { p ->
-                    val isCur = p.id == activeId
-                    Row {
-                        Text(p.name, fontSize = 13.sp, color = if (isCur) C.Text else C.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                        Text(
-                            metricText(p) + if (isCur) " ✓" else "",
-                            fontSize = 13.sp, color = if (isCur) C.AccentText else C.Muted,
-                            fontWeight = if (isCur) FontWeight.SemiBold else FontWeight.Normal,
-                        )
-                    }
-                }
-                if (working.size > 3) Text("ещё ${working.size - 3}", fontSize = 12.sp, color = C.Muted)
-            }
-        } else {
-            val best = working.firstOrNull()
-            Text(
-                when {
-                    cands.isEmpty() -> "Ни один сервер не подходит"
-                    best != null -> "${serversWord(cands.size)} · лучший: ${metricText(best)}"
-                    status == BlockStatus.NO_WORKING -> "${serversWord(cands.size)} · все недоступны, блок пропущен"
-                    else -> "${serversWord(cands.size)} · нажмите «Проверить»"
-                },
-                fontSize = 13.sp, color = C.Muted,
-            )
-        }
-
-        val chips = buildList {
-            block.maxPingMs?.let { add("только если пинг < $it мс") }
-            if (block.mobileOnly) add("только в мобильной сети")
-        }
-        if (chips.isNotEmpty()) {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                chips.forEach {
-                    Text(
-                        it, fontSize = 11.sp, color = Color(0xFFB9C3D4),
-                        modifier = Modifier.clip(RoundedCornerShape(50)).background(C.Chip).padding(horizontal = 8.dp, vertical = 3.dp),
-                    )
-                }
-            }
-        }
+        // Одна строка при любом состоянии: высота карточек одинаковая, перестановка не прыгает
+        BlockFoot(
+            block = block,
+            cur = if (active) working.firstOrNull { it.id == activeId } else null,
+            best = working.firstOrNull(),
+            servers = cands.size,
+            working = working.size,
+            status = status,
+        )
     }
+}
+
+/**
+ * Нижняя строка блока (как blkFoot в окне Windows): слева — что в блоке и условия, справа —
+ * главное число. У активного блока — текущий сервер и его пинг, у остальных — число серверов
+ * и лучший пинг. Общая для блоков режима «Приоритет» и блоков маршрута.
+ */
+@Composable
+private fun BlockFoot(block: PriorityBlock, cur: Profile?, best: Profile?, servers: Int, working: Int, status: BlockStatus) {
+    val cond = buildString {
+        block.maxPingMs?.let { append(" · пинг < $it мс") }
+        if (block.mobileOnly) append(" · мобильная сеть")
+    }
+    val left = androidx.compose.ui.text.buildAnnotatedString {
+        when {
+            cur != null -> {
+                pushStyle(androidx.compose.ui.text.SpanStyle(color = C.Text, fontWeight = FontWeight.SemiBold)); append(cur.name); pop()
+                if (working > 1) append(" · ещё ${working - 1}")
+            }
+            servers == 0 -> append("Ни один сервер не подходит")
+            else -> append("${serversWord(servers)} · рабочих $working")
+        }
+        append(cond)
+    }
+    val right: Pair<String, Color>? = when {
+        cur != null -> metricText(cur) to C.AccentText
+        servers == 0 -> null
+        status == BlockStatus.NO_WORKING -> "не отвечают" to C.Error
+        best != null -> "лучший ${metricText(best)}" to C.Muted
+        status == BlockStatus.NOT_TESTED -> "не проверен" to C.Muted
+        else -> null
+    }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(left, fontSize = T.t13, color = C.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        right?.let { (t, c) -> Text(t, fontSize = T.t13, color = c, fontWeight = if (cur != null) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1) }
+    }
+}
+
+/** Нижняя строка блока маршрута: то же, что у блоков «Приоритета». */
+@Composable
+internal fun RouteBlockFoot(block: PriorityBlock, cands: List<Profile>, delays: Map<String, Long>, curId: String?) {
+    val working = cands.filter { Blocks.passes(block, delays[it.id]) }.sortedBy { delays[it.id] }
+    val status = when {
+        working.isNotEmpty() -> BlockStatus.OK
+        cands.isNotEmpty() && cands.all { delays[it.id] != null } -> BlockStatus.NO_WORKING
+        else -> BlockStatus.NOT_TESTED
+    }
+    BlockFoot(block, working.firstOrNull { it.id == curId } ?: cands.firstOrNull { it.id == curId }, working.firstOrNull(), cands.size, working.size, status)
 }
 
 private fun serversWord(n: Int): String {
@@ -354,8 +378,8 @@ fun AddBlockDialog(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Box(Modifier.align(Alignment.CenterHorizontally).size(40.dp, 4.dp).clip(RoundedCornerShape(50)).background(C.Border))
-                Text("Новый блок", fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                Text(hint, fontSize = 13.sp, color = C.Muted)
+                Text("Новый блок", fontSize = T.t20, fontWeight = FontWeight.Bold)
+                Text(hint, fontSize = T.t13, color = C.Muted)
                 items.forEach { (type, desc, icon) ->
                     Row(
                         Modifier
@@ -373,8 +397,8 @@ fun AddBlockDialog(
                             Icon(icon, contentDescription = null, tint = C.AccentText, modifier = Modifier.size(20.dp))
                         }
                         Column(Modifier.weight(1f)) {
-                            Text(type.title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                            Text(desc, fontSize = 12.sp, color = C.Muted)
+                            Text(type.title, fontSize = T.t16, fontWeight = FontWeight.SemiBold)
+                            Text(desc, fontSize = T.t12, color = C.Muted)
                         }
                     }
                 }
@@ -398,13 +422,22 @@ fun BlockEditorDialog(
     val usable by vm.usable.collectAsStateWithLifecycle()
     val all by vm.profiles.collectAsStateWithLifecycle()
     val delays by vm.delays.collectAsStateWithLifecycle()
-    val testing by vm.testing.collectAsStateWithLifecycle()
+    val checking by vm.checking.collectAsStateWithLifecycle()
     var b by remember { mutableStateOf(initial) }
-    var wordsText by remember { mutableStateOf(initial.keywords.joinToString(", ")) }
+    var addWord by remember { mutableStateOf(false) }
+    // Добавить слова к черновику: без пустых и без повторов (регистр не важен)
+    fun addWords(words: List<String>) {
+        val have = b.keywords.map { it.lowercase() }.toMutableSet()
+        val add = words.map(String::trim).filter { it.isNotEmpty() && have.add(it.lowercase()) }
+        if (add.isNotEmpty()) b = b.copy(keywords = b.keywords + add)
+    }
 
     val needsSub = b.type in setOf(BlockType.SUB_KEYWORDS, BlockType.SUBSCRIPTION, BlockType.SERVER)
     val needsWords = b.type == BlockType.SUB_KEYWORDS || b.type == BlockType.ALL_KEYWORDS
     val preview = Blocks.candidates(b, data, usable).sortedBy { delays[it.id]?.takeIf { d -> d > 0 } ?: Long.MAX_VALUE }
+    // Для блоков по словам — все включённые серверы, из которых слова выбирают
+    val pool = if (!needsWords) null else usable.filter { b.type == BlockType.ALL_KEYWORDS || it.subscriptionId == b.subscriptionId }
+    val rest = pool?.filter { p -> preview.none { it.id == p.id } }.orEmpty()
     val valid = (!needsSub || b.subscriptionId != null) &&
         (!needsWords || b.keywords.isNotEmpty()) &&
         (b.type != BlockType.SERVER || b.serverId != null)
@@ -414,8 +447,8 @@ fun BlockEditorDialog(
             Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = onClose) { Text("Отмена", color = C.Muted) }
                 Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(b.type.title.uppercase(), fontSize = 10.sp, color = C.AccentText, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                    Text(if (isNew) "Новый блок" else "Настройка блока", fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                    Text(b.type.title.uppercase(), fontSize = T.t11, color = C.AccentText, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    Text(if (isNew) "Новый блок" else "Настройка блока", fontSize = T.t20, fontWeight = FontWeight.Bold)
                 }
                 TextButton(onClick = { onSave(b); onClose() }, enabled = valid) {
                     Text("Сохранить", color = if (valid) C.AccentText else C.Muted)
@@ -431,33 +464,49 @@ fun BlockEditorDialog(
                 }
 
                 if (needsWords) {
-                    OutlinedTextField(
-                        value = wordsText,
-                        onValueChange = { t ->
-                            wordsText = t
-                            b = b.copy(keywords = t.split(',', '\n').map(String::trim).filter(String::isNotEmpty))
-                        },
-                        label = { Text("В названии есть любое из слов") },
-                        placeholder = { Text("Нидерланды, Германия") },
-                        supportingText = { Text("Через запятую, регистр не важен. Исключённые серверы сюда не попадут.") },
-                        modifier = Modifier.fillMaxWidth(),
+                    // Слова плашками, как «Исключать по словам» у подписки: × убирает, «+ слово» добавляет
+                    Text("В названии есть любое из слов", fontSize = T.t13, color = C.Muted)
+                    FlowChips {
+                        b.keywords.forEach { w ->
+                            Row(
+                                Modifier.clip(RoundedCornerShape(50)).background(C.AccentBg)
+                                    .clickable(role = Role.Button, onClickLabel = "Убрать слово") { b = b.copy(keywords = b.keywords - w) }
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Text(w, fontSize = T.t13, color = C.AccentText, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                                Text("×", fontSize = T.t13, color = C.AccentText)
+                            }
+                        }
+                        Text(
+                            "+ слово", fontSize = T.t13, color = C.Muted,
+                            modifier = Modifier.clip(RoundedCornerShape(50)).border(BorderStroke(1.dp, Color(0xFF3A3F4A)), RoundedCornerShape(50))
+                                .clickable(role = Role.Button) { addWord = true }.padding(horizontal = 12.dp, vertical = 8.dp),
+                        )
+                    }
+                    Text("Регистр не важен. Выключенные серверы сюда не попадут.", fontSize = T.t12, color = C.Muted)
+                    if (addWord) TextInputDialog(
+                        "Сервер подходит, если в названии есть", "",
+                        hint = "Например: Нидерланды или Германия. Регистр не важен.",
+                        onDone = { w -> addWords(listOf(w)); addWord = false },
+                        onClose = { addWord = false },
                     )
                 }
 
                 if (b.type == BlockType.MOST_STABLE) {
-                    Text("Сколько серверов брать", fontSize = 13.sp, color = C.Muted)
+                    Text("Сколько серверов брать", fontSize = T.t13, color = C.Muted)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf(3, 5, 10).forEach { n ->
                             ChoiceChip("Топ-$n", b.topN == n, Modifier.weight(1f)) { b = b.copy(topN = n) }
                         }
                     }
-                    Text("Нужно хотя бы 3 проверки сервера за сутки — данные берутся из статистики.", fontSize = 12.sp, color = C.Muted)
+                    Text("Нужно хотя бы 3 проверки сервера за сутки — данные берутся из статистики.", fontSize = T.t12, color = C.Muted)
                 }
 
                 if (b.type == BlockType.SERVER) {
                     val subServers = all.filter { it.subscriptionId == b.subscriptionId }
-                    Text("Сервер", fontSize = 13.sp, color = C.Muted)
-                    if (subServers.isEmpty()) Text("В подписке нет серверов", fontSize = 13.sp, color = C.Warn)
+                    Text("Сервер", fontSize = T.t13, color = C.Muted)
+                    if (subServers.isEmpty()) Text("В подписке нет серверов", fontSize = T.t13, color = C.Warn)
                     subServers.forEach { p ->
                         val excluded = usable.none { it.id == p.id }
                         Row(
@@ -474,17 +523,18 @@ fun BlockEditorDialog(
                                 colors = RadioButtonDefaults.colors(selectedColor = C.Accent),
                             )
                             Column(Modifier.weight(1f)) {
-                                Text(p.name, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, color = if (excluded) C.Muted else C.Text)
-                                if (excluded) Text("исключён — в блоке не будет работать", fontSize = 11.sp, color = C.Warn)
+                                Text(p.name, fontSize = T.t14, maxLines = 1, overflow = TextOverflow.Ellipsis, color = if (excluded) C.Muted else C.Text)
+                                if (excluded) Text("исключён — в блоке не будет работать", fontSize = T.t11, color = C.Warn)
                             }
-                            Text(delayText(delays[p.id]), fontSize = 13.sp, color = delayColor(delays[p.id]))
+                            Text(delayText(delays[p.id]), fontSize = T.t13, color = delayColor(delays[p.id]))
                         }
                     }
                 }
 
                 if (b.type != BlockType.SERVER) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Подходят: ${serversWord(preview.size)}", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                        Text("Подходят: ${serversWord(preview.size)}" + (pool?.let { " из ${it.size}" } ?: ""), fontSize = T.t14, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                        val testing = preview.any { it.id in checking }
                         TextButton(onClick = { vm.testProfiles(preview) }, enabled = !testing && preview.isNotEmpty()) {
                             Text(if (testing) "Проверяю…" else "Проверить пинг", color = C.AccentText)
                         }
@@ -498,26 +548,56 @@ fun BlockEditorDialog(
                                 val d = delays[p.id]
                                 val ok = Blocks.passes(b, d)
                                 Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 11.dp)) {
-                                    Text(p.name, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, color = if (ok || d == null) C.Text else C.Muted, modifier = Modifier.weight(1f))
                                     Text(
+                                        if (needsWords) marked(p.name, b.keywords) else androidx.compose.ui.text.AnnotatedString(p.name),
+                                        fontSize = T.t14, maxLines = 1, overflow = TextOverflow.Ellipsis, color = if (ok || d == null) C.Text else C.Muted, modifier = Modifier.weight(1f),
+                                    )
+                                    if (p.id in checking) PingSpinner() else Text(
                                         if (d != null && d > 0 && !ok) "${d} мс > порога" else delayText(d),
-                                        fontSize = 13.sp,
+                                        fontSize = T.t13,
                                         color = if (d != null && d > 0 && !ok) C.Warn else delayColor(d),
                                     )
                                 }
                             }
-                            if (preview.size > 30) Text("ещё ${preview.size - 30}", fontSize = 12.sp, color = C.Muted, modifier = Modifier.padding(14.dp))
+                            if (preview.size > 30) Text("ещё ${preview.size - 30}", fontSize = T.t12, color = C.Muted, modifier = Modifier.padding(14.dp))
+                        }
+                    } else if (needsWords) {
+                        Text(
+                            if (b.keywords.isEmpty()) "Добавьте слово или нажмите на сервер ниже" else "Ни один сервер не подходит",
+                            fontSize = T.t13, color = C.Muted,
+                        )
+                    }
+                    // Остальные серверы подписки (или всех подписок): видно, из чего выбирать и какие
+                    // слова писать; нажатие дописывает название сервера в слова
+                    if (rest.isNotEmpty()) {
+                        Text("Не подходят · ${rest.size}", fontSize = T.t14, fontWeight = FontWeight.SemiBold)
+                        Column(
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(C.Surface)
+                                .border(BorderStroke(1.dp, C.Border), RoundedCornerShape(14.dp)),
+                        ) {
+                            rest.take(50).forEach { p ->
+                                Row(
+                                    Modifier.fillMaxWidth()
+                                        .clickable(role = Role.Button, onClickLabel = "Добавить название в слова") { addWords(listOf(p.name)) }
+                                        .heightIn(min = 44.dp).padding(horizontal = 14.dp, vertical = 11.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(p.name, fontSize = T.t14, maxLines = 1, overflow = TextOverflow.Ellipsis, color = C.Muted, modifier = Modifier.weight(1f))
+                                    Text("+ в слова", fontSize = T.t12, color = C.Muted)
+                                }
+                            }
+                            if (rest.size > 50) Text("ещё ${rest.size - 50}", fontSize = T.t12, color = C.Muted, modifier = Modifier.padding(14.dp))
                         }
                     }
                 }
 
                 // Условия блока
                 Panel {
-                    Text("Условия блока", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Условия блока", fontSize = T.t14, fontWeight = FontWeight.SemiBold)
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text("Только если пинг ниже порога", fontSize = 14.sp)
-                            Text("Серверы медленнее порога не считаются рабочими", fontSize = 12.sp, color = C.Muted)
+                            Text("Только если пинг ниже порога", fontSize = T.t14)
+                            Text("Серверы медленнее порога не считаются рабочими", fontSize = T.t12, color = C.Muted)
                         }
                         Switch(
                             checked = b.maxPingMs != null,
@@ -534,8 +614,8 @@ fun BlockEditorDialog(
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text("Только в мобильной сети", fontSize = 14.sp)
-                            Text("На Wi-Fi блок пропускается", fontSize = 12.sp, color = C.Muted)
+                            Text("Только в мобильной сети", fontSize = T.t14)
+                            Text("На Wi-Fi блок пропускается", fontSize = T.t12, color = C.Muted)
                         }
                         Switch(
                             checked = b.mobileOnly,
@@ -563,7 +643,7 @@ fun BlockEditorDialog(
 private fun SubscriptionPicker(data: AppData, selected: String?, onSelect: (String) -> Unit) {
     var open by remember { mutableStateOf(false) }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text("Подписка", fontSize = 13.sp, color = C.Muted)
+        Text("Подписка", fontSize = T.t13, color = C.Muted)
         Box {
             OutlinedButton(
                 onClick = { open = true },
@@ -599,6 +679,20 @@ fun ChoiceChip(text: String, selected: Boolean, modifier: Modifier, onClick: () 
             .clickable(role = Role.RadioButton, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Text(text, fontSize = 13.sp, color = if (selected) C.AccentText else C.Text)
+        Text(text, fontSize = T.t13, color = if (selected) C.AccentText else C.Text)
+    }
+}
+
+/** Название сервера с подсвеченным словом блока (первое совпадение в названии). */
+private fun marked(name: String, words: List<String>): androidx.compose.ui.text.AnnotatedString {
+    var at = -1
+    var len = 0
+    words.map(String::trim).filter(String::isNotEmpty).forEach { w ->
+        val i = name.indexOf(w, ignoreCase = true)
+        if (i >= 0 && (at < 0 || i < at)) { at = i; len = w.length }
+    }
+    return androidx.compose.ui.text.buildAnnotatedString {
+        append(name)
+        if (at >= 0) addStyle(androidx.compose.ui.text.SpanStyle(color = C.AccentText, fontWeight = FontWeight.SemiBold), at, at + len)
     }
 }

@@ -68,7 +68,7 @@ fun AppRoot(vm: MainViewModel, onToggleVpn: () -> Unit) {
                         selected = tab == i,
                         onClick = { tab = i },
                         icon = { Icon(t.icon, contentDescription = null) },
-                        label = { Text(t.title, maxLines = 1, softWrap = false, fontSize = 11.sp) },
+                        label = { Text(t.title, maxLines = 1, softWrap = false, fontSize = T.t11) },
                         colors = NavigationBarItemDefaults.colors(
                             selectedIconColor = C.AccentText,
                             selectedTextColor = C.AccentText,
@@ -91,7 +91,7 @@ fun AppRoot(vm: MainViewModel, onToggleVpn: () -> Unit) {
                         selected = tab == i,
                         onClick = { tab = i },
                         icon = { Icon(t.icon, contentDescription = null) },
-                        label = { Text(t.title, maxLines = 1, softWrap = false, fontSize = 12.sp) },
+                        label = { Text(t.title, maxLines = 1, softWrap = false, fontSize = T.t12) },
                         colors = NavigationRailItemDefaults.colors(
                             selectedIconColor = C.AccentText,
                             selectedTextColor = C.AccentText,

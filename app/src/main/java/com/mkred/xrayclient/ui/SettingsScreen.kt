@@ -86,7 +86,7 @@ fun SettingsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
             modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text("Настройки", fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 20.dp))
+            Text("Настройки", fontSize = T.t20, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 20.dp))
 
             GroupLabel("ВЫБОР СЕРВЕРА")
             SettingsGroup {
@@ -198,23 +198,23 @@ fun SettingsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
                 androidx.compose.material3.IconButton(onClick = { page = null }) {
                     Icon(Icons.Back, contentDescription = "Назад", tint = C.Text)
                 }
-                Text(current.title, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                Text(current.title, fontSize = T.t20, fontWeight = FontWeight.SemiBold, maxLines = 1)
             }
             when (current) {
                 SettingsPage.METRIC -> {
         Panel {
-            Text("Как оценивать серверы", fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
-            Text("Одна метрика для всего приложения: по ней показываются серверы и выбирается лучший", fontSize = 12.sp, color = C.Muted)
+            Text("Как оценивать серверы", fontWeight = FontWeight.SemiBold, fontSize = T.t16)
+            Text("Одна метрика для всего приложения: по ней показываются серверы и выбирается лучший", fontSize = T.t12, color = C.Muted)
             Row(Modifier.height(androidx.compose.foundation.layout.IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 MetricCard(
                     "Задержка", "Только пинг. Без расхода трафика", data.metric == Metric.LATENCY, Modifier.weight(1f),
-                    sample = { Text("48 мс", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = C.AccentText) },
+                    sample = { Text("48 мс", fontSize = T.t13, fontWeight = FontWeight.Bold, color = C.AccentText) },
                 ) { vm.setMetric(Metric.LATENCY) }
                 MetricCard(
                     "Качество", "Скорость, пинг и стабильность", data.metric == Metric.QUALITY, Modifier.weight(1f),
                     sample = {
                         Text(
-                            "85", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = C.Bg,
+                            "85", fontSize = T.t13, fontWeight = FontWeight.Bold, color = C.Bg,
                             modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(C.Accent).padding(horizontal = 8.dp, vertical = 2.dp),
                         )
                     },
@@ -224,20 +224,20 @@ fun SettingsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(C.Surface2).padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text("Из чего складывается качество", fontSize = 12.sp, color = C.Muted)
+                Text("Из чего складывается качество", fontSize = T.t12, color = C.Muted)
                 WeightRow("Скорость", 1f, C.Accent, "50 балл.")
                 WeightRow("Пинг", 0.6f, C.Blue, "30 балл.")
                 WeightRow("Стабильность", 0.4f, Purple, "20 балл.")
                 Text(
                     "${data.qSpeedMax} Мбит/с и выше — максимум скорости · пинг ${data.qPingFull} мс и ниже — максимум, ${data.qPingZero} мс и выше — ноль · стабильность — доступность за 24 ч. " +
                         "Без замера скорости за последние сутки оценка неполная (≈, максимум 50).",
-                    fontSize = 11.sp, color = Color(0xFF6B7280),
+                    fontSize = T.t11, color = Color(0xFF6B7280),
                 )
             }
         }
         if (data.metric == Metric.QUALITY) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 4.dp, top = 4.dp)) {
-                Text("ШКАЛЫ КАЧЕСТВА", fontSize = 12.sp, color = C.Muted, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                Text("ШКАЛЫ КАЧЕСТВА", fontSize = T.t12, color = C.Muted, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                 val isDefault = data.qSpeedMax == 50 && data.qPingFull == 50 && data.qPingZero == 500
                 TextButton(onClick = { vm.resetQualityLimits() }, enabled = !isDefault) {
                     Text("Сбросить", color = if (isDefault) C.Muted else C.AccentText)
@@ -271,8 +271,8 @@ fun SettingsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
                 Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Box(Modifier.size(8.dp, 28.dp).clip(RoundedCornerShape(4.dp)).background(Purple))
                     Column(Modifier.weight(1f)) {
-                        Text("Стабильность", fontSize = 14.sp)
-                        Text("доступность за 24 ч · 20 баллов", fontSize = 11.sp, color = C.Muted)
+                        Text("Стабильность", fontSize = T.t14)
+                        Text("доступность за 24 ч · 20 баллов", fontSize = T.t11, color = C.Muted)
                     }
                 }
             }
@@ -286,9 +286,9 @@ fun SettingsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(C.Surface2).padding(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("Пример: 25 Мбит/с · 120 мс · 99% → ${ex.first} + ${ex.second} + ${ex.third}", fontSize = 12.sp, color = C.Muted, modifier = Modifier.weight(1f))
+                Text("Пример: 25 Мбит/с · 120 мс · 99% → ${ex.first} + ${ex.second} + ${ex.third}", fontSize = T.t12, color = C.Muted, modifier = Modifier.weight(1f))
                 Text(
-                    "$total", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = C.Bg,
+                    "$total", fontSize = T.t14, fontWeight = FontWeight.Bold, color = C.Bg,
                     modifier = Modifier.clip(RoundedCornerShape(8.dp))
                         .background(if (total >= 80) C.Accent else if (total >= 50) C.Warn else C.Error)
                         .padding(horizontal = 10.dp, vertical = 2.dp),
@@ -298,8 +298,8 @@ fun SettingsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
                 }
                 SettingsPage.SPEED -> {
         Panel {
-            Text("Тест скорости", fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
-            Text("Размер файла, который скачивается через сервер. Больше — точнее, но дороже по трафику", fontSize = 12.sp, color = C.Muted)
+            Text("Тест скорости", fontWeight = FontWeight.SemiBold, fontSize = T.t16)
+            Text("Размер файла, который скачивается через сервер. Больше — точнее, но дороже по трафику", fontSize = T.t12, color = C.Muted)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(1 to "быстро", 5 to "обычно", 10 to "точнее", 25 to "максимум").forEach { (mb, hint) ->
                     val sel = data.speedTestMb == mb
@@ -314,22 +314,22 @@ fun SettingsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center,
                     ) {
-                        Text("$mb МБ", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = if (sel) C.AccentText else C.Text)
-                        Text(hint, fontSize = 10.sp, color = C.Muted)
+                        Text("$mb МБ", fontSize = T.t16, fontWeight = FontWeight.SemiBold, color = if (sel) C.AccentText else C.Text)
+                        Text(hint, fontSize = T.t11, color = C.Muted)
                     }
                 }
             }
             Text(
                 "Тест запускается вручную на экране подписки или сервера. Подписки с лимитом трафика можно исключить там же.",
-                fontSize = 12.sp, color = C.Muted,
+                fontSize = T.t12, color = C.Muted,
             )
         }
 
         Panel {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("Автопроверка скорости", fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
-                    Text("Следит за текущим сервером и переходит на более быстрый, если этот просел или «замёрз»", fontSize = 12.sp, color = C.Muted)
+                    Text("Автопроверка скорости", fontWeight = FontWeight.SemiBold, fontSize = T.t16)
+                    Text("Следит за текущим сервером и переходит на более быстрый, если этот просел или «замёрз»", fontSize = T.t12, color = C.Muted)
                 }
                 androidx.compose.material3.Switch(
                     checked = data.autoCheck && data.metric == Metric.QUALITY,
@@ -341,11 +341,11 @@ fun SettingsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
             if (data.metric != Metric.QUALITY) {
                 Text(
                     "Работает только в режиме «Качество» — в режиме «Задержка» серверы оцениваются только по пингу, без тестов и трафика.",
-                    fontSize = 12.sp, color = C.Warn,
+                    fontSize = T.t12, color = C.Warn,
                 )
             }
             if (data.autoCheck && data.metric == Metric.QUALITY) {
-                Text("Считать сервер медленным, если ниже", fontSize = 13.sp, color = C.Muted)
+                Text("Считать сервер медленным, если ниже", fontSize = T.t13, color = C.Muted)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(1, 2, 5, 10).forEach { v ->
                         val sel = data.slowMbps == v
@@ -359,7 +359,7 @@ fun SettingsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
                                 .clickable(role = Role.RadioButton) { vm.setSlowMbps(v) },
                             contentAlignment = Alignment.Center,
                         ) {
-                            Text("$v Мбит/с", fontSize = 14.sp, color = if (sel) C.AccentText else C.Text, fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal)
+                            Text("$v Мбит/с", fontSize = T.t14, color = if (sel) C.AccentText else C.Text, fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal)
                         }
                     }
                 }
@@ -367,14 +367,14 @@ fun SettingsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(C.Surface2).padding(12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text("Как это работает", fontSize = 12.sp, color = C.Muted)
+                    Text("Как это работает", fontSize = T.t12, color = C.Muted)
                     StepRow("1", C.AccentText, "Идёт загрузка и скорость хорошая — ничего не делаем")
                     StepRow("2", C.AccentText, "Трафика нет — лёгкая проверка раз в 30 с, при выключенном экране раз в 5 мин")
                     StepRow("3", C.Warn, "Медленно или «заморозка» — сразу ищем замену: сервер, недавно замеренный быстрее порога, берём без тестов, иначе меряем до 6 кандидатов")
                     StepRow("4", C.Warn, "Первый быстрее порога — переключаемся. Никто не дотянул — берём лучшего, если он в 1,5 раза быстрее текущего")
                     Text(
                         "замер свежий 10 мин — повторно не меряем · кандидаты меряются пакетом из «Тест скорости» · каждый замер сразу меняет качество сервера · подписки с запретом теста не проверяются · в режиме «Вручную» не работает",
-                        fontSize = 11.sp, color = Color(0xFF6B7280),
+                        fontSize = T.t11, color = Color(0xFF6B7280),
                     )
                 }
             }
@@ -393,7 +393,7 @@ fun SettingsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
             ) { vm.setSweep(it) }
             RowDivider()
             Column(Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Как часто", fontSize = 15.sp)
+                Text("Как часто", fontSize = T.t16)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(3, 6, 9, 12).forEach { h ->
                         val sel = data.sweepHours == h
@@ -404,7 +404,7 @@ fun SettingsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
                                 .clickable(role = Role.RadioButton) { vm.setSweepHours(h) },
                             contentAlignment = Alignment.Center,
                         ) {
-                            Text("$h ч", fontSize = 14.sp, color = if (sel) C.AccentText else C.Text, fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal)
+                            Text("$h ч", fontSize = T.t14, color = if (sel) C.AccentText else C.Text, fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal)
                         }
                     }
                 }
@@ -445,13 +445,13 @@ fun SettingsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
         Text(
             "Работает при включённом VPN. Проверяются все серверы, кроме исключённых, отключённых подписок и источников с запретом теста; недоступные пропускаются. " +
                 "Серверы по одному, пакетом выше. Если начинается загрузка — обход уступает и продолжится позже.",
-            fontSize = 12.sp, color = Color(0xFF6B7280),
+            fontSize = T.t12, color = Color(0xFF6B7280),
         )
                 }
                 SettingsPage.PING -> {
         Panel {
             Text("Проверка серверов во время работы", fontWeight = FontWeight.SemiBold)
-            Text("Как часто пинговать текущий сервер. Если он не ответил — сразу проверяются все", fontSize = 12.sp, color = C.Muted)
+            Text("Как часто пинговать текущий сервер. Если он не ответил — сразу проверяются все", fontSize = T.t12, color = C.Muted)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(15, 30, 60, 120).forEach { sec ->
                     val sel = data.checkIntervalSec == sec
@@ -464,7 +464,7 @@ fun SettingsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
                             .clickable(role = Role.RadioButton) { vm.setInterval(sec) },
                         contentAlignment = Alignment.Center,
                     ) {
-                        Text("$sec с", color = if (sel) C.AccentText else C.Text, fontSize = 13.sp)
+                        Text("$sec с", color = if (sel) C.AccentText else C.Text, fontSize = T.t13)
                     }
                 }
             }
@@ -481,7 +481,7 @@ fun SettingsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
             Text(
                 "Все серверы пингуются реже: раз в ${maxOf(3, data.checkIntervalSec / 60)} мин, при выключенном экране — раз в 5 мин " +
                     "(текущий — раз в минуту). Каждая проверка — отдельное соединение, так экономится батарея.",
-                fontSize = 12.sp, color = C.Muted,
+                fontSize = T.t12, color = C.Muted,
             )
         }
                 }
@@ -490,7 +490,7 @@ fun SettingsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
             Text(
                 "Сейчас включён режим «Маршруты»: какие приложения идут через VPN, задаётся в маршрутах на вкладке «Режим». " +
                     "Эта настройка действует в режимах «Быстрый», «Приоритет» и «Вручную».",
-                fontSize = 13.sp, color = C.Warn,
+                fontSize = T.t13, color = C.Warn,
             )
         }
         Panel {
@@ -512,7 +512,7 @@ fun SettingsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
-                            label, color = if (sel) C.AccentText else C.Text, fontSize = 12.sp,
+                            label, color = if (sel) C.AccentText else C.Text, fontSize = T.t12,
                             textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                         )
                     }
@@ -527,14 +527,14 @@ fun SettingsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
                     SplitMode.BYPASS_SELECTED ->
                         "Выбранные приложения (${data.splitApps.size}) идут напрямую, остальные — через VPN."
                 },
-                fontSize = 12.sp, color = C.Muted,
+                fontSize = T.t12, color = C.Muted,
             )
             if (data.splitMode != SplitMode.ALL) {
                 OutlinedButton(onClick = { pickApps = true }) {
                     Text("Выбрать приложения (${data.splitApps.size})", color = C.Text)
                 }
             }
-            Text("Изменения применяются сразу, без отключения VPN.", fontSize = 12.sp, color = C.Muted)
+            Text("Изменения применяются сразу, без отключения VPN.", fontSize = T.t12, color = C.Muted)
         }
                 }
                 SettingsPage.RU -> {
@@ -542,7 +542,7 @@ fun SettingsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("Российские сайты — напрямую", fontWeight = FontWeight.SemiBold)
-                    Text("Открываются без VPN, даже в приложениях, которые идут через VPN", fontSize = 12.sp, color = C.Muted)
+                    Text("Открываются без VPN, даже в приложениях, которые идут через VPN", fontSize = T.t12, color = C.Muted)
                 }
                 androidx.compose.material3.Switch(
                     checked = data.bypassRu,
@@ -553,13 +553,13 @@ fun SettingsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
             Text(
                 "Напрямую: домены .ru, .su, .рф, известные российские сервисы и сайты на российских IP. " +
                     "Заблокированные в России сайты всё равно идут через VPN.",
-                fontSize = 12.sp, color = C.Muted,
+                fontSize = T.t12, color = C.Muted,
             )
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     if (data.geoUpdatedAt == 0L) "Базы: встроенные в приложение"
                     else "Базы обновлены ${java.text.SimpleDateFormat("d MMM, HH:mm", java.util.Locale.forLanguageTag("ru")).format(java.util.Date(data.geoUpdatedAt))}",
-                    fontSize = 12.sp, color = C.Muted, modifier = Modifier.weight(1f),
+                    fontSize = T.t12, color = C.Muted, modifier = Modifier.weight(1f),
                 )
                 TextButton(onClick = { vm.updateGeo() }, enabled = !geoUpdating) {
                     Text(if (geoUpdating) "Обновляю…" else "Обновить базы", color = C.AccentText)
@@ -572,7 +572,7 @@ fun SettingsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
             Text("Логи", fontWeight = FontWeight.SemiBold)
             Text(
                 "Приложение, ядро Xray и падения пишутся в один файл. При отправке UUID и ссылки на подписки и серверы скрываются.",
-                fontSize = 12.sp, color = C.Muted,
+                fontSize = T.t12, color = C.Muted,
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf("warning" to "Ошибки", "info" to "Обычный", "debug" to "Подробный").forEach { (lvl, label) ->
@@ -586,12 +586,12 @@ fun SettingsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
                             .clickable(role = Role.RadioButton) { vm.setLogLevel(lvl) },
                         contentAlignment = Alignment.Center,
                     ) {
-                        Text(label, color = if (sel) C.AccentText else C.Text, fontSize = 13.sp)
+                        Text(label, color = if (sel) C.AccentText else C.Text, fontSize = T.t13)
                     }
                 }
             }
             if (data.logLevel == "debug") {
-                Text("В подробном режиме в лог попадают адреса сайтов, которые вы открываете.", fontSize = 12.sp, color = C.Warn)
+                Text("В подробном режиме в лог попадают адреса сайтов, которые вы открываете.", fontSize = T.t12, color = C.Warn)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = { showLog = true }, modifier = Modifier.weight(1f)) { Text("Открыть", color = C.Text) }
@@ -613,11 +613,11 @@ fun SettingsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
                 SettingsPage.ABOUT -> {
         Panel {
             Text("О приложении", fontWeight = FontWeight.SemiBold)
-            Text("Версия ${BuildConfig.VERSION_NAME}", fontSize = 13.sp, color = C.Muted)
-            Text(remember { XrayCore.version() }, fontSize = 12.sp, color = C.Muted)
+            Text("Версия ${BuildConfig.VERSION_NAME}", fontSize = T.t13, color = C.Muted)
+            Text(remember { XrayCore.version() }, fontSize = T.t12, color = C.Muted)
             Text(
                 "github.com/${BuildConfig.UPDATE_REPO}",
-                fontSize = 13.sp,
+                fontSize = T.t13,
                 color = C.AccentText,
                 modifier = Modifier
                     .clip(RoundedCornerShape(8.dp))
@@ -634,7 +634,7 @@ fun SettingsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
             )
             val r = update
             if (r != null) {
-                Text("Доступна версия ${r.tag}", fontSize = 13.sp, color = C.AccentText)
+                Text("Доступна версия ${r.tag}", fontSize = T.t13, color = C.AccentText)
                 UpdateAction(progress, onInstall = { vm.installUpdate() }, onCancel = { vm.cancelUpdate() })
             } else {
                 OutlinedButton(onClick = { vm.checkUpdate() }, enabled = !checking) {
@@ -658,7 +658,7 @@ fun SettingsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
         }
         Text(
             "Обновления проверяются при запуске приложения, а ставятся только по кнопке. Когда VPN выключен, скачиваются напрямую.",
-            fontSize = 12.sp, color = C.Muted, modifier = Modifier.padding(horizontal = 4.dp),
+            fontSize = T.t12, color = C.Muted, modifier = Modifier.padding(horizontal = 4.dp),
         )
                 }
             }
@@ -686,7 +686,7 @@ private enum class IconTone(val bg: Color, val fg: Color) {
 
 @Composable
 private fun GroupLabel(text: String) {
-    Text(text, fontSize = 12.sp, color = C.Muted, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 4.dp, top = 6.dp))
+    Text(text, fontSize = T.t12, color = C.Muted, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 4.dp, top = 6.dp))
 }
 
 @Composable
@@ -722,15 +722,15 @@ private fun SettingsRow(
     ) {
         Box(Modifier.size(36.dp).clip(RoundedCornerShape(10.dp)).background(tone.bg), contentAlignment = Alignment.Center) {
             if (icon != null) Icon(icon, contentDescription = null, tint = tone.fg, modifier = Modifier.size(18.dp))
-            else Text(badgeText ?: "", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = tone.fg)
+            else Text(badgeText ?: "", fontSize = T.t11, fontWeight = FontWeight.Bold, color = tone.fg)
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             // Длинные заголовки («Скачивать обновления через VPN») переносятся, а не обрезаются
-            Text(title, fontSize = 15.sp, lineHeight = 19.sp, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-            Text(subtitle, fontSize = 12.sp, color = C.Muted, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            Text(title, fontSize = T.t16, lineHeight = 20.sp, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            Text(subtitle, fontSize = T.t12, color = C.Muted, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
         }
         if (badge) Text(
-            "новое", fontSize = 11.sp, color = C.AccentText,
+            "новое", fontSize = T.t11, color = C.AccentText,
             modifier = Modifier.clip(RoundedCornerShape(50)).background(C.AccentBg).padding(horizontal = 8.dp, vertical = 3.dp),
         )
         if (trailing != null) trailing()
@@ -758,16 +758,16 @@ private fun LimitRow(
     ) {
         Box(Modifier.size(8.dp, 28.dp).clip(RoundedCornerShape(4.dp)).background(color))
         Column(Modifier.weight(1f)) {
-            Text(label, fontSize = 14.sp)
-            Text(sub, fontSize = 11.sp, color = C.Muted)
+            Text(label, fontSize = T.t14)
+            Text(sub, fontSize = T.t11, color = C.Muted)
         }
         OutlinedButton(
             onClick = onMinus, enabled = canMinus, modifier = Modifier.size(40.dp),
             shape = RoundedCornerShape(10.dp), contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
         ) { Text("−", fontSize = 18.sp, color = if (canMinus) C.Text else C.Muted) }
         Row(Modifier.width(72.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.Bottom) {
-            Text("$value", fontSize = 15.sp, fontWeight = FontWeight.Bold)
-            Text(" $unit", fontSize = 11.sp, color = C.Muted)
+            Text("$value", fontSize = T.t16, fontWeight = FontWeight.Bold)
+            Text(" $unit", fontSize = T.t11, color = C.Muted)
         }
         OutlinedButton(
             onClick = onPlus, enabled = canPlus, modifier = Modifier.size(40.dp),
@@ -797,20 +797,20 @@ private fun MetricCard(
             .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Text(title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        Text(title, fontSize = T.t14, fontWeight = FontWeight.SemiBold)
         sample()
-        Text(desc, fontSize = 11.sp, color = C.Muted)
+        Text(desc, fontSize = T.t11, color = C.Muted)
     }
 }
 
 @Composable
 private fun WeightRow(label: String, fraction: Float, color: Color, value: String) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text(label, fontSize = 13.sp, modifier = Modifier.width(100.dp))
+        Text(label, fontSize = T.t13, modifier = Modifier.width(100.dp))
         Box(Modifier.weight(1f).height(6.dp).clip(RoundedCornerShape(50)).background(C.Border)) {
             Box(Modifier.fillMaxWidth(fraction).height(6.dp).clip(RoundedCornerShape(50)).background(color))
         }
-        Text(value, fontSize = 12.sp, color = C.Muted)
+        Text(value, fontSize = T.t12, color = C.Muted)
     }
 }
 
@@ -818,8 +818,8 @@ private fun WeightRow(label: String, fraction: Float, color: Color, value: Strin
 @Composable
 private fun StepRow(n: String, color: Color, text: String) {
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text(n, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = color)
-        Text(text, fontSize = 13.sp)
+        Text(n, fontSize = T.t13, fontWeight = FontWeight.Bold, color = color)
+        Text(text, fontSize = T.t13)
     }
 }
 
@@ -831,8 +831,8 @@ private fun SwitchRow(title: String, subtitle: String, checked: Boolean, enabled
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(title, fontSize = 15.sp, color = if (enabled) C.Text else C.Muted)
-            Text(subtitle, fontSize = 12.sp, color = if (enabled) C.Muted else C.Warn)
+            Text(title, fontSize = T.t16, color = if (enabled) C.Text else C.Muted)
+            Text(subtitle, fontSize = T.t12, color = if (enabled) C.Muted else C.Warn)
         }
         androidx.compose.material3.Switch(
             checked = checked && enabled,
@@ -846,7 +846,7 @@ private fun SwitchRow(title: String, subtitle: String, checked: Boolean, enabled
 @Composable
 private fun InfoLine(label: String, value: String) {
     Row(Modifier.fillMaxWidth()) {
-        Text(label, fontSize = 13.sp, color = C.Muted, modifier = Modifier.weight(1f))
-        Text(value, fontSize = 13.sp)
+        Text(label, fontSize = T.t13, color = C.Muted, modifier = Modifier.weight(1f))
+        Text(value, fontSize = T.t13)
     }
 }

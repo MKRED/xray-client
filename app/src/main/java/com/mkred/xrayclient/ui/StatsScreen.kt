@@ -33,10 +33,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mkred.xrayclient.data.AppData
 import com.mkred.xrayclient.data.AppStore
+import com.mkred.xrayclient.data.RouteFallback
+import com.mkred.xrayclient.data.SelectionMode
 import com.mkred.xrayclient.data.Stats
 import com.mkred.xrayclient.data.SwitchKind
 import com.mkred.xrayclient.data.Traffic
+import com.mkred.xrayclient.service.VpnState
 import com.mkred.xrayclient.service.VpnStatus
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -66,7 +70,7 @@ fun StatsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Row(Modifier.fillMaxWidth().padding(top = 20.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("Статистика", fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            Text("Статистика", fontSize = T.t20, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
             Segmented(listOf(24 to "24 ч", 168 to "7 дней"), periodHours) { periodHours = it }
         }
 
@@ -117,7 +121,7 @@ fun StatsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
                                 .clip(RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp, bottomStart = 2.dp, bottomEnd = 2.dp))
                                 .background(if (isToday) C.Accent else C.AccentBorder),
                         )
-                        Text(label, fontSize = 11.sp, color = if (isToday) C.Text else C.Muted, modifier = Modifier.padding(top = 4.dp))
+                        Text(label, fontSize = T.t11, color = if (isToday) C.Text else C.Muted, modifier = Modifier.padding(top = 4.dp))
                     }
                 }
             }
@@ -126,14 +130,14 @@ fun StatsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
         // ---- топ серверов по времени подключения ----
         Panel(Modifier.tvFocusable()) {
             val periodLabel = if (periodHours == 24) "24 ч" else "7 дней"
-            CardHeader("Топ серверов за $periodLabel", "время · трафик")
+            CardHeader("Топ серверов за $periodLabel", if (data.mode == SelectionMode.ROUTES) "время с трафиком · трафик" else "время · трафик")
             val since = System.currentTimeMillis() - periodHours * 3_600_000L
             val top = remember(usage, periodHours) { Stats.topServers(since, 5) }
             val totalSec = remember(usage, periodHours) {
                 usage.filter { it.hour >= since }.sumOf { it.seconds.toLong() }.coerceAtLeast(1)
             }
             if (top.isEmpty()) {
-                Text("Пока не было подключений за этот период.", fontSize = 13.sp, color = C.Muted)
+                Text("Пока не было подключений за этот период.", fontSize = T.t13, color = C.Muted)
             }
             top.forEachIndexed { i, s ->
                 val share = (s.seconds * 100 / totalSec).toInt()
@@ -143,12 +147,12 @@ fun StatsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
                             .background(if (i == 0) C.Accent else C.Chip),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Text("${i + 1}", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = if (i == 0) C.Bg else C.Text)
+                        Text("${i + 1}", fontSize = T.t13, fontWeight = FontWeight.Bold, color = if (i == 0) C.Bg else C.Text)
                     }
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Row {
-                            Text(s.name, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                            Text("$share%", fontSize = 12.sp, color = C.Muted)
+                            Text(s.name, fontSize = T.t13, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                            Text("$share%", fontSize = T.t12, color = C.Muted)
                         }
                         Box(Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(50)).background(C.Border)) {
                             Box(
@@ -158,15 +162,17 @@ fun StatsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
                         }
                         Text(
                             "${formatDuration(s.seconds)} · ↓ ${formatBytes(s.traffic.down)} ↑ ${formatBytes(s.traffic.up)}",
-                            fontSize = 12.sp, color = C.Muted,
+                            fontSize = T.t12, color = C.Muted,
                         )
                     }
                 }
             }
         }
 
-        // ---- пинг текущего сервера ----
-        Panel(Modifier.tvFocusable()) {
+        // ---- пинг: в «Маршрутах» у каждого маршрута свой сервер ----
+        if (data.mode == SelectionMode.ROUTES) Panel(Modifier.tvFocusable()) {
+            RoutePings(data, vpn, pings, connected)
+        } else Panel(Modifier.tvFocusable()) {
             val current = AppStore.profile(vpn.profileId)
             CardHeader(
                 "Пинг" + (current?.let { " · ${it.name}" } ?: ""),
@@ -176,7 +182,7 @@ fun StatsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
             if (current == null || pts.isEmpty()) {
                 Text(
                     if (current == null) "Подключитесь — здесь появится пинг текущего сервера." else "Данные появятся после первой проверки.",
-                    fontSize = 13.sp, color = C.Muted,
+                    fontSize = T.t13, color = C.Muted,
                 )
             } else {
                 val ok = pts.filter { it.delay > 0 }.map { it.delay }
@@ -210,7 +216,7 @@ fun StatsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
                 }
                 .sortedWith(compareByDescending<Triple<String, Int, Long>> { it.second }.thenBy { if (it.third < 0) Long.MAX_VALUE else it.third })
             if (rows.isEmpty()) {
-                Text("Пока нет проверок за этот период.", fontSize = 13.sp, color = C.Muted)
+                Text("Пока нет проверок за этот период.", fontSize = T.t13, color = C.Muted)
             }
             (if (showAllServers) rows else rows.take(8)).forEach { (name, uptime, avg) ->
                 val color = when {
@@ -220,10 +226,10 @@ fun StatsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Row {
-                        Text(name, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                        Text(name, fontSize = T.t13, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                         Text(
                             "$uptime% · ${if (avg > 0) "$avg мс" else "—"}",
-                            fontSize = 13.sp, color = if (uptime < 50) C.Error else C.Muted,
+                            fontSize = T.t13, color = if (uptime < 50) C.Error else C.Muted,
                         )
                     }
                     Box(Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(50)).background(C.Border)) {
@@ -241,10 +247,10 @@ fun StatsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
         // ---- переключения ----
         Panel(Modifier.tvFocusable()) {
             CardHeader("Переключения", if (switches.isNotEmpty()) "всего ${switches.size}" else null)
-            if (switches.isEmpty()) Text("Пока не было.", fontSize = 13.sp, color = C.Muted)
+            if (switches.isEmpty()) Text("Пока не было.", fontSize = T.t13, color = C.Muted)
             (if (showAllSwitches) switches else switches.take(5)).forEach { e ->
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(formatTime(e.ts), fontSize = 12.sp, color = C.Muted, modifier = Modifier.width(48.dp).padding(top = 2.dp))
+                    Text(formatTime(e.ts), fontSize = T.t12, color = C.Muted, modifier = Modifier.width(48.dp).padding(top = 2.dp))
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
                             when (e.kind) {
@@ -252,7 +258,7 @@ fun StatsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
                                 SwitchKind.NETWORK -> e.to
                                 else -> "${e.from ?: "—"} → ${e.to}"
                             },
-                            fontSize = 13.sp,
+                            fontSize = T.t13,
                         )
                         val (bg, fg) = when (e.kind) {
                             SwitchKind.FAIL, SwitchKind.SLOW, SwitchKind.FREEZE -> Color(0xFF3A2020) to C.Error
@@ -261,7 +267,7 @@ fun StatsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
                             else -> C.Chip to Color(0xFFB9C3D4)
                         }
                         Text(
-                            e.reason, fontSize = 11.sp, color = fg,
+                            e.reason, fontSize = T.t11, color = fg,
                             modifier = Modifier.clip(RoundedCornerShape(50)).background(bg).padding(horizontal = 8.dp, vertical = 2.dp),
                         )
                     }
@@ -283,24 +289,24 @@ fun StatsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
 @Composable
 private fun CardHeader(title: String, hint: String?) {
     Row(verticalAlignment = Alignment.Bottom) {
-        Text(title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-        hint?.let { Text(it, fontSize = 12.sp, color = C.Muted) }
+        Text(title, fontSize = T.t14, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        hint?.let { Text(it, fontSize = T.t12, color = C.Muted) }
     }
 }
 
 @Composable
 private fun BigValue(label: String, value: String, labelColor: Color, modifier: Modifier) {
     Column(modifier) {
-        Text(label, fontSize = 12.sp, color = labelColor)
-        Text(value, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        Text(label, fontSize = T.t12, color = labelColor)
+        Text(value, fontSize = T.t20, fontWeight = FontWeight.Bold)
     }
 }
 
 @Composable
 private fun SmallValue(label: String, value: String, modifier: Modifier, color: Color = C.Text) {
     Column(modifier) {
-        Text(value, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = color)
-        Text(label, fontSize = 11.sp, color = C.Muted)
+        Text(value, fontSize = T.t20, fontWeight = FontWeight.Bold, color = color)
+        Text(label, fontSize = T.t11, color = C.Muted)
     }
 }
 
@@ -319,7 +325,7 @@ private fun Segmented(options: List<Pair<Int, String>>, selected: Int, onSelect:
                     .clickable(role = Role.Tab) { onSelect(value) }
                     .padding(horizontal = 10.dp, vertical = 8.dp),
             ) {
-                Text(label, fontSize = 12.sp, color = if (sel) C.Text else C.Muted, fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal)
+                Text(label, fontSize = T.t12, color = if (sel) C.Text else C.Muted, fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal)
             }
         }
     }
@@ -351,4 +357,75 @@ private fun formatDuration(sec: Long): String {
 private fun formatTime(ts: Long): String {
     val isToday = Stats.day(ts) == Stats.day()
     return SimpleDateFormat(if (isToday) "HH:mm" else "dd.MM", Locale.US).format(Date(ts))
+}
+
+/**
+ * Карточка «Пинг по маршрутам»: строка на каждый маршрут (его сервер и средний пинг),
+ * ниже — график выбранного. «Текущий сервер» обычных режимов маршрутам не подходит:
+ * приложения разных маршрутов идут через разные серверы.
+ */
+@Composable
+private fun RoutePings(data: AppData, vpn: VpnState, pings: Map<String, List<com.mkred.xrayclient.data.PingPoint>>, connected: Boolean) {
+    CardHeader("Пинг по маршрутам", "проверки каждые ${data.checkIntervalSec} с")
+    if (!connected || data.routes.isEmpty()) {
+        Text(
+            if (connected) "Маршрутов пока нет." else "Подключитесь — здесь появится пинг сервера каждого маршрута.",
+            fontSize = T.t13, color = C.Muted,
+        )
+        return
+    }
+    var selId by remember { mutableStateOf<String?>(null) }
+    val rows = data.routes.map { r -> r to vpn.routeServers[r.id]?.let { AppStore.profile(it) } }
+    val sel = rows.firstOrNull { it.first.id == selId && it.second != null }
+        ?: rows.firstOrNull { (_, p) -> p != null && !pings[p.id].isNullOrEmpty() }
+        ?: rows.firstOrNull { it.second != null }
+    fun avg(id: String) = pings[id].orEmpty().takeLast(60).filter { it.delay > 0 }.takeIf { it.isNotEmpty() }?.map { it.delay }?.average()?.toLong()
+    Column {
+        rows.forEach { row ->
+            val (r, p) = row
+            val on = row == sel
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                    .background(if (on) C.Surface2 else Color.Transparent)
+                    .then(if (p != null) Modifier.clickable(role = Role.Tab) { selId = r.id } else Modifier)
+                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Box(Modifier.width(4.dp).height(30.dp).clip(RoundedCornerShape(2.dp)).background(Color(r.color)))
+                Column(Modifier.weight(1f)) {
+                    Text(r.name, fontSize = T.t14, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(p?.name ?: "нет рабочих серверов", fontSize = T.t12, color = C.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                val a = p?.let { avg(it.id) }
+                val last = p?.let { pings[it.id]?.lastOrNull()?.delay }
+                when {
+                    p == null -> Text(if (r.fallback == RouteFallback.DIRECT) "напрямую" else "без интернета", fontSize = T.t13, color = C.Muted)
+                    a == null -> Text(if (pings[p.id].isNullOrEmpty()) "ещё не проверялся" else "не отвечает", fontSize = T.t13, color = C.Muted)
+                    else -> Text("$a мс", fontSize = T.t13, fontWeight = FontWeight.SemiBold, color = if (last != null && last < 0) C.Warn else C.Text)
+                }
+            }
+        }
+    }
+    val (r, p) = sel ?: return
+    p ?: return
+    val pts = pings[p.id].orEmpty().takeLast(60)
+    if (pts.isEmpty()) {
+        Text("Данные по «${r.name}» появятся после первой проверки.", fontSize = T.t13, color = C.Muted)
+        return
+    }
+    Text("${r.name} · ${p.name}", fontSize = T.t12, color = C.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    val ok = pts.filter { it.delay > 0 }.map { it.delay }
+    val loss = (pts.size - ok.size) * 100 / pts.size
+    Row {
+        SmallValue("средний", ok.takeIf { it.isNotEmpty() }?.average()?.toLong()?.toString() ?: "—", Modifier.weight(1f), C.AccentText)
+        SmallValue("мин", ok.minOrNull()?.toString() ?: "—", Modifier.weight(1f))
+        SmallValue("макс", ok.maxOrNull()?.toString() ?: "—", Modifier.weight(1f))
+        SmallValue("потери", "$loss%", Modifier.weight(1f), if (loss > 0) C.Warn else C.Text)
+    }
+    LineChart(
+        series = listOf(ChartSeries(pts.map { if (it.delay > 0) it.delay.toFloat() else null }, C.AccentText, 60)),
+        failures = pts.indices.filter { pts[it].delay <= 0 },
+        modifier = Modifier.fillMaxWidth().height(80.dp),
+    )
 }

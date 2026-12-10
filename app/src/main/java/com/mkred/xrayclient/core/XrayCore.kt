@@ -10,6 +10,10 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
@@ -119,8 +123,36 @@ object XrayCore {
             .also { AppLog.d(TAG, "Пинг «${p.name}» (${p.address}:${p.port}, $how): ${if (it < 0) "недоступен" else "$it мс"}") }
     }
 
-    /** Проверить список серверов параллельно (не больше 6 одновременно). */
-    suspend fun measureAll(list: List<Profile>, url: String): Map<String, Long> = withProbe(list) { pool ->
+    private val _checking = MutableStateFlow<Set<String>>(emptySet())
+
+    /** Серверы, у которых идёт проверка по кнопке «Пинг»: в списках у них значок вместо пинга. */
+    val checking: StateFlow<Set<String>> = _checking.asStateFlow()
+    private val manualLock = Mutex()
+
+    /**
+     * Проверка по кнопке: серверы сразу помечаются, отметка снимается с каждого, как только
+     * пришёл его пинг. Уже проверяемые пропускаются, так что кнопки разных экранов не мешают
+     * друг другу; сами проверки идут по очереди. Фоновые проверки отметок не ставят.
+     */
+    suspend fun ping(list: List<Profile>, url: String) {
+        val ids = HashSet<String>()
+        _checking.update { cur ->
+            ids.clear()
+            list.forEach { if (it.id !in cur) ids += it.id }
+            cur + ids
+        }
+        if (ids.isEmpty()) return
+        try {
+            manualLock.withLock {
+                measureAll(list.filter { it.id in ids }.distinctBy { it.id }, url) { id -> _checking.update { it - id } }
+            }
+        } finally {
+            withContext(NonCancellable) { _checking.update { it - ids } }
+        }
+    }
+
+    /** Проверить список серверов параллельно (не больше 6 одновременно); [onEach] — после каждого. */
+    suspend fun measureAll(list: List<Profile>, url: String, onEach: (String) -> Unit = {}): Map<String, Long> = withProbe(list) { pool ->
         AppLog.i(TAG, "Проверка ${list.size} серверов через $url")
         val gate = Semaphore(6)
         coroutineScope {
@@ -128,6 +160,7 @@ object XrayCore {
                 async {
                     val d = gate.withPermit { measure(p, url, pool) }
                     AppStore.setDelay(p.id, d)
+                    onEach(p.id)
                     p.id to d
                 }
             }.awaitAll().toMap()
