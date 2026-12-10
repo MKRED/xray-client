@@ -262,7 +262,7 @@ private fun SubscriptionDetail(
     val usable by vm.usable.collectAsStateWithLifecycle()
     val delays by vm.delays.collectAsStateWithLifecycle()
     val busy by vm.busy.collectAsStateWithLifecycle()
-    val testing by vm.testing.collectAsStateWithLifecycle()
+    val checking by vm.checking.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val sub = data.subscriptions.firstOrNull { it.id == subId }
     if (sub == null) {
@@ -371,8 +371,9 @@ private fun SubscriptionDetail(
         // ---- серверы ----
         Row(verticalAlignment = Alignment.CenterVertically) {
             SectionLabel("СЕРВЕРЫ · ${servers.size}", Modifier.weight(1f))
+            val testing = active.any { it.id in checking }
             TextButton(onClick = { vm.testProfiles(active) }, enabled = !testing && active.isNotEmpty()) {
-                Text(if (testing) "…" else "Пинг", color = C.AccentText, fontSize = 13.sp)
+                Text(if (testing) "Проверяю…" else "Пинг", color = C.AccentText, fontSize = 13.sp)
             }
             TextButton(onClick = { confirmSpeed = true }, enabled = run == null && sub.speedTestAllowed && active.isNotEmpty()) {
                 Text("Скорость", color = if (sub.speedTestAllowed) C.AccentText else C.Muted, fontSize = 13.sp)
@@ -413,7 +414,8 @@ private fun SubscriptionDetail(
                             if (run?.currentId == p.id) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 3.dp, color = C.Accent)
                             else MetricValue(p)
                         }
-                        AppSwitch(on, enabled = byWord == null, small = true) { vm.setExcluded(listOf(p.id), !it) }
+                        // Включить и выключить сервер — на его экране, здесь только переход, как у подписок
+                        Icon(Icons.Chevron, contentDescription = null, tint = Dim, modifier = Modifier.size(18.dp))
                     }
                 }
             }
@@ -465,7 +467,7 @@ private fun ServerDetail(vm: MainViewModel, id: String, onToggleVpn: () -> Unit,
     val usable by vm.usable.collectAsStateWithLifecycle()
     val delays by vm.delays.collectAsStateWithLifecycle()
     val vpn by vm.vpn.collectAsStateWithLifecycle()
-    val testing by vm.testing.collectAsStateWithLifecycle()
+    val checking by vm.checking.collectAsStateWithLifecycle()
     val pings by Stats.pings.collectAsStateWithLifecycle()
     val buckets by Stats.buckets.collectAsStateWithLifecycle()
     val usage by Stats.usage.collectAsStateWithLifecycle()
@@ -577,10 +579,10 @@ private fun ServerDetail(vm: MainViewModel, id: String, onToggleVpn: () -> Unit,
             )
             OutlinedButton(
                 onClick = { vm.testProfiles(listOf(p)) },
-                enabled = !testing,
+                enabled = p.id !in checking,
                 modifier = Modifier.weight(1f).height(48.dp),
                 shape = RoundedCornerShape(14.dp),
-            ) { Text(if (testing) "Проверяю…" else "Проверить пинг", color = C.Text) }
+            ) { Text(if (p.id in checking) "Проверяю…" else "Проверить пинг", color = C.Text) }
         }
 
         // ---- тест скорости ----

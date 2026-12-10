@@ -38,7 +38,8 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     val delays = AppStore.delays
     val vpn = VpnStateHolder.state
 
-    val testing = MutableStateFlow(false)
+    /** Серверы, у которых идёт проверка по кнопке «Пинг». */
+    val checking = XrayCore.checking
     val busy = MutableStateFlow(false)
     val message = MutableStateFlow<String?>(null)
     val update = MutableStateFlow<Updater.Release?>(null)
@@ -215,25 +216,11 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
 
     fun setTestUrl(url: String) = AppStore.update { it.copy(testUrl = url.trim()) }
 
-    fun testAll() = viewModelScope.launch {
-        if (testing.value) return@launch
-        testing.value = true
-        try {
-            XrayCore.measureAll(usable.value, data.value.testUrl)
-        } finally {
-            testing.value = false
-        }
-    }
+    fun testAll() = testProfiles(usable.value)
 
-    /** Проверить пинг только у указанных серверов (например, у серверов блока). */
+    /** Проверить пинг у указанных серверов (подписки, сервера, блока); уже проверяемые пропускаются. */
     fun testProfiles(list: List<com.mkred.xrayclient.data.Profile>) = viewModelScope.launch {
-        if (testing.value || list.isEmpty()) return@launch
-        testing.value = true
-        try {
-            XrayCore.measureAll(list, data.value.testUrl)
-        } finally {
-            testing.value = false
-        }
+        XrayCore.ping(list, data.value.testUrl)
     }
 
     fun addSubscription(url: String, name: String) = viewModelScope.launch {

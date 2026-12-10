@@ -48,7 +48,8 @@ fun ServersScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
     val all by vm.profiles.collectAsStateWithLifecycle()
     val delays by vm.delays.collectAsStateWithLifecycle()
     val vpn by vm.vpn.collectAsStateWithLifecycle()
-    val testing by vm.testing.collectAsStateWithLifecycle()
+    val checking by vm.checking.collectAsStateWithLifecycle()
+    val testing = profiles.any { it.id in checking }
 
     val priorityMode = data.mode == SelectionMode.PRIORITY
 

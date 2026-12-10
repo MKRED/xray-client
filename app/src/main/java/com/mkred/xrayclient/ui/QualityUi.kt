@@ -58,7 +58,10 @@ fun formatMbps(v: Float): String =
 fun MetricValue(p: Profile, big: Boolean = false) {
     val data by AppStore.data.collectAsStateWithLifecycle()
     val delays by AppStore.delays.collectAsStateWithLifecycle()
-    if (data.metric == Metric.QUALITY) {
+    val checking by com.mkred.xrayclient.core.XrayCore.checking.collectAsStateWithLifecycle()
+    if (p.id in checking) {
+        PingSpinner()
+    } else if (data.metric == Metric.QUALITY) {
         val speeds by Stats.speeds.collectAsStateWithLifecycle()
         val buckets by Stats.buckets.collectAsStateWithLifecycle()
         QualityPill(Quality.of(p, delays, speeds, buckets), big)
@@ -159,4 +162,13 @@ fun agoText(ts: Long): String {
         m < 24 * 60 -> "${m / 60} ч назад"
         else -> "${m / (24 * 60)} дн. назад"
     }
+}
+
+/** Значок проверки пинга вместо значения, пока по кнопке «Пинг» не пришёл ответ сервера. */
+@Composable
+fun PingSpinner() {
+    androidx.compose.material3.CircularProgressIndicator(
+        Modifier.padding(horizontal = 6.dp).size(14.dp),
+        strokeWidth = 2.dp, color = C.Muted,
+    )
 }

@@ -398,7 +398,7 @@ fun BlockEditorDialog(
     val usable by vm.usable.collectAsStateWithLifecycle()
     val all by vm.profiles.collectAsStateWithLifecycle()
     val delays by vm.delays.collectAsStateWithLifecycle()
-    val testing by vm.testing.collectAsStateWithLifecycle()
+    val checking by vm.checking.collectAsStateWithLifecycle()
     var b by remember { mutableStateOf(initial) }
     var wordsText by remember { mutableStateOf(initial.keywords.joinToString(", ")) }
 
@@ -485,6 +485,7 @@ fun BlockEditorDialog(
                 if (b.type != BlockType.SERVER) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("Подходят: ${serversWord(preview.size)}", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                        val testing = preview.any { it.id in checking }
                         TextButton(onClick = { vm.testProfiles(preview) }, enabled = !testing && preview.isNotEmpty()) {
                             Text(if (testing) "Проверяю…" else "Проверить пинг", color = C.AccentText)
                         }
@@ -499,7 +500,7 @@ fun BlockEditorDialog(
                                 val ok = Blocks.passes(b, d)
                                 Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 11.dp)) {
                                     Text(p.name, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, color = if (ok || d == null) C.Text else C.Muted, modifier = Modifier.weight(1f))
-                                    Text(
+                                    if (p.id in checking) PingSpinner() else Text(
                                         if (d != null && d > 0 && !ok) "${d} мс > порога" else delayText(d),
                                         fontSize = 13.sp,
                                         color = if (d != null && d > 0 && !ok) C.Warn else delayColor(d),
