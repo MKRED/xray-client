@@ -33,10 +33,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mkred.xrayclient.data.AppData
 import com.mkred.xrayclient.data.AppStore
+import com.mkred.xrayclient.data.RouteFallback
+import com.mkred.xrayclient.data.SelectionMode
 import com.mkred.xrayclient.data.Stats
 import com.mkred.xrayclient.data.SwitchKind
 import com.mkred.xrayclient.data.Traffic
+import com.mkred.xrayclient.service.VpnState
 import com.mkred.xrayclient.service.VpnStatus
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -126,7 +130,7 @@ fun StatsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
         // ---- топ серверов по времени подключения ----
         Panel(Modifier.tvFocusable()) {
             val periodLabel = if (periodHours == 24) "24 ч" else "7 дней"
-            CardHeader("Топ серверов за $periodLabel", "время · трафик")
+            CardHeader("Топ серверов за $periodLabel", if (data.mode == SelectionMode.ROUTES) "время с трафиком · трафик" else "время · трафик")
             val since = System.currentTimeMillis() - periodHours * 3_600_000L
             val top = remember(usage, periodHours) { Stats.topServers(since, 5) }
             val totalSec = remember(usage, periodHours) {
@@ -165,8 +169,10 @@ fun StatsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
             }
         }
 
-        // ---- пинг текущего сервера ----
-        Panel(Modifier.tvFocusable()) {
+        // ---- пинг: в «Маршрутах» у каждого маршрута свой сервер ----
+        if (data.mode == SelectionMode.ROUTES) Panel(Modifier.tvFocusable()) {
+            RoutePings(data, vpn, pings, connected)
+        } else Panel(Modifier.tvFocusable()) {
             val current = AppStore.profile(vpn.profileId)
             CardHeader(
                 "Пинг" + (current?.let { " · ${it.name}" } ?: ""),
@@ -351,4 +357,75 @@ private fun formatDuration(sec: Long): String {
 private fun formatTime(ts: Long): String {
     val isToday = Stats.day(ts) == Stats.day()
     return SimpleDateFormat(if (isToday) "HH:mm" else "dd.MM", Locale.US).format(Date(ts))
+}
+
+/**
+ * Карточка «Пинг по маршрутам»: строка на каждый маршрут (его сервер и средний пинг),
+ * ниже — график выбранного. «Текущий сервер» обычных режимов маршрутам не подходит:
+ * приложения разных маршрутов идут через разные серверы.
+ */
+@Composable
+private fun RoutePings(data: AppData, vpn: VpnState, pings: Map<String, List<com.mkred.xrayclient.data.PingPoint>>, connected: Boolean) {
+    CardHeader("Пинг по маршрутам", "проверки каждые ${data.checkIntervalSec} с")
+    if (!connected || data.routes.isEmpty()) {
+        Text(
+            if (connected) "Маршрутов пока нет." else "Подключитесь — здесь появится пинг сервера каждого маршрута.",
+            fontSize = 13.sp, color = C.Muted,
+        )
+        return
+    }
+    var selId by remember { mutableStateOf<String?>(null) }
+    val rows = data.routes.map { r -> r to vpn.routeServers[r.id]?.let { AppStore.profile(it) } }
+    val sel = rows.firstOrNull { it.first.id == selId && it.second != null }
+        ?: rows.firstOrNull { (_, p) -> p != null && !pings[p.id].isNullOrEmpty() }
+        ?: rows.firstOrNull { it.second != null }
+    fun avg(id: String) = pings[id].orEmpty().takeLast(60).filter { it.delay > 0 }.takeIf { it.isNotEmpty() }?.map { it.delay }?.average()?.toLong()
+    Column {
+        rows.forEach { row ->
+            val (r, p) = row
+            val on = row == sel
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                    .background(if (on) C.Surface2 else Color.Transparent)
+                    .then(if (p != null) Modifier.clickable(role = Role.Tab) { selId = r.id } else Modifier)
+                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Box(Modifier.width(4.dp).height(30.dp).clip(RoundedCornerShape(2.dp)).background(Color(r.color)))
+                Column(Modifier.weight(1f)) {
+                    Text(r.name, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(p?.name ?: "нет рабочих серверов", fontSize = 12.sp, color = C.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                val a = p?.let { avg(it.id) }
+                val last = p?.let { pings[it.id]?.lastOrNull()?.delay }
+                when {
+                    p == null -> Text(if (r.fallback == RouteFallback.DIRECT) "напрямую" else "без интернета", fontSize = 13.sp, color = C.Muted)
+                    a == null -> Text(if (pings[p.id].isNullOrEmpty()) "ещё не проверялся" else "не отвечает", fontSize = 13.sp, color = C.Muted)
+                    else -> Text("$a мс", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = if (last != null && last < 0) C.Warn else C.Text)
+                }
+            }
+        }
+    }
+    val (r, p) = sel ?: return
+    p ?: return
+    val pts = pings[p.id].orEmpty().takeLast(60)
+    if (pts.isEmpty()) {
+        Text("Данные по «${r.name}» появятся после первой проверки.", fontSize = 13.sp, color = C.Muted)
+        return
+    }
+    Text("${r.name} · ${p.name}", fontSize = 12.sp, color = C.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    val ok = pts.filter { it.delay > 0 }.map { it.delay }
+    val loss = (pts.size - ok.size) * 100 / pts.size
+    Row {
+        SmallValue("средний", ok.takeIf { it.isNotEmpty() }?.average()?.toLong()?.toString() ?: "—", Modifier.weight(1f), C.AccentText)
+        SmallValue("мин", ok.minOrNull()?.toString() ?: "—", Modifier.weight(1f))
+        SmallValue("макс", ok.maxOrNull()?.toString() ?: "—", Modifier.weight(1f))
+        SmallValue("потери", "$loss%", Modifier.weight(1f), if (loss > 0) C.Warn else C.Text)
+    }
+    LineChart(
+        series = listOf(ChartSeries(pts.map { if (it.delay > 0) it.delay.toFloat() else null }, C.AccentText, 60)),
+        failures = pts.indices.filter { pts[it].delay <= 0 },
+        modifier = Modifier.fillMaxWidth().height(80.dp),
+    )
 }

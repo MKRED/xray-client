@@ -149,7 +149,7 @@ object Stats {
         if (ts - lastFlush >= FLUSH_MS) flushPending()
     }
 
-    /** Сервер маршрута за секунды опроса: [active] — на нём сейчас маршрут (копится время). */
+    /** Сервер маршрута за секунды опроса: [active] — на нём сейчас маршрут (время копится, если был трафик). */
     class ServerTick(val id: String, val name: String, val down: Long, val up: Long, val active: Boolean)
 
     // Маршруты: несколько серверов сразу — у каждого свои время и трафик
@@ -158,7 +158,10 @@ object Stats {
 
     /**
      * Режим «Маршруты»: трафик — тому серверу, через который он реально прошёл, время —
-     * каждому серверу, на котором сейчас стоит маршрут. Общий трафик, график и итог за день
+     * серверу маршрута только за опросы, когда через него шёл трафик приложений. Серверов
+     * сразу несколько, и если давать время каждому каждую секунду, за сутки набегает больше
+     * 24 часов. Пинги и тесты скорости ядро уже вычло из счётчиков (xraycore QueryTraffic).
+     * Общий трафик, график и итог за день
      * считает [addTraffic] (с serverId = null).
      */
     fun addServers(ticks: List<ServerTick>, seconds: Int, ts: Long = System.currentTimeMillis()): Unit = synchronized(lock) {
@@ -169,7 +172,7 @@ object Stats {
         ticks.forEach { t ->
             names[t.id] = t.name
             val a = pServers.getOrPut(t.id) { LongArray(3) }
-            if (t.active) a[0] += n.toLong()
+            if (t.active && t.down + t.up > 0) a[0] += n.toLong()
             a[1] += t.down; a[2] += t.up
         }
     }
