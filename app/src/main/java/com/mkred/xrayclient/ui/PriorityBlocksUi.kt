@@ -30,7 +30,6 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Switch
@@ -400,11 +399,20 @@ fun BlockEditorDialog(
     val delays by vm.delays.collectAsStateWithLifecycle()
     val checking by vm.checking.collectAsStateWithLifecycle()
     var b by remember { mutableStateOf(initial) }
-    var wordsText by remember { mutableStateOf(initial.keywords.joinToString(", ")) }
+    var addWord by remember { mutableStateOf(false) }
+    // Добавить слова к черновику: без пустых и без повторов (регистр не важен)
+    fun addWords(words: List<String>) {
+        val have = b.keywords.map { it.lowercase() }.toMutableSet()
+        val add = words.map(String::trim).filter { it.isNotEmpty() && have.add(it.lowercase()) }
+        if (add.isNotEmpty()) b = b.copy(keywords = b.keywords + add)
+    }
 
     val needsSub = b.type in setOf(BlockType.SUB_KEYWORDS, BlockType.SUBSCRIPTION, BlockType.SERVER)
     val needsWords = b.type == BlockType.SUB_KEYWORDS || b.type == BlockType.ALL_KEYWORDS
     val preview = Blocks.candidates(b, data, usable).sortedBy { delays[it.id]?.takeIf { d -> d > 0 } ?: Long.MAX_VALUE }
+    // Для блоков по словам — все включённые серверы, из которых слова выбирают
+    val pool = if (!needsWords) null else usable.filter { b.type == BlockType.ALL_KEYWORDS || it.subscriptionId == b.subscriptionId }
+    val rest = pool?.filter { p -> preview.none { it.id == p.id } }.orEmpty()
     val valid = (!needsSub || b.subscriptionId != null) &&
         (!needsWords || b.keywords.isNotEmpty()) &&
         (b.type != BlockType.SERVER || b.serverId != null)
@@ -431,16 +439,32 @@ fun BlockEditorDialog(
                 }
 
                 if (needsWords) {
-                    OutlinedTextField(
-                        value = wordsText,
-                        onValueChange = { t ->
-                            wordsText = t
-                            b = b.copy(keywords = t.split(',', '\n').map(String::trim).filter(String::isNotEmpty))
-                        },
-                        label = { Text("В названии есть любое из слов") },
-                        placeholder = { Text("Нидерланды, Германия") },
-                        supportingText = { Text("Через запятую, регистр не важен. Исключённые серверы сюда не попадут.") },
-                        modifier = Modifier.fillMaxWidth(),
+                    // Слова плашками, как «Исключать по словам» у подписки: × убирает, «+ слово» добавляет
+                    Text("В названии есть любое из слов", fontSize = 13.sp, color = C.Muted)
+                    FlowChips {
+                        b.keywords.forEach { w ->
+                            Row(
+                                Modifier.clip(RoundedCornerShape(50)).background(C.AccentBg)
+                                    .clickable(role = Role.Button, onClickLabel = "Убрать слово") { b = b.copy(keywords = b.keywords - w) }
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Text(w, fontSize = 13.sp, color = C.AccentText, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                                Text("×", fontSize = 13.sp, color = C.AccentText)
+                            }
+                        }
+                        Text(
+                            "+ слово", fontSize = 13.sp, color = C.Muted,
+                            modifier = Modifier.clip(RoundedCornerShape(50)).border(BorderStroke(1.dp, Color(0xFF3A3F4A)), RoundedCornerShape(50))
+                                .clickable(role = Role.Button) { addWord = true }.padding(horizontal = 12.dp, vertical = 8.dp),
+                        )
+                    }
+                    Text("Регистр не важен. Выключенные серверы сюда не попадут.", fontSize = 12.sp, color = C.Muted)
+                    if (addWord) TextInputDialog(
+                        "Сервер подходит, если в названии есть", "",
+                        hint = "Например: Нидерланды или Германия. Регистр не важен.",
+                        onDone = { w -> addWords(listOf(w)); addWord = false },
+                        onClose = { addWord = false },
                     )
                 }
 
@@ -484,7 +508,7 @@ fun BlockEditorDialog(
 
                 if (b.type != BlockType.SERVER) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Подходят: ${serversWord(preview.size)}", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                        Text("Подходят: ${serversWord(preview.size)}" + (pool?.let { " из ${it.size}" } ?: ""), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                         val testing = preview.any { it.id in checking }
                         TextButton(onClick = { vm.testProfiles(preview) }, enabled = !testing && preview.isNotEmpty()) {
                             Text(if (testing) "Проверяю…" else "Проверить пинг", color = C.AccentText)
@@ -499,7 +523,10 @@ fun BlockEditorDialog(
                                 val d = delays[p.id]
                                 val ok = Blocks.passes(b, d)
                                 Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 11.dp)) {
-                                    Text(p.name, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, color = if (ok || d == null) C.Text else C.Muted, modifier = Modifier.weight(1f))
+                                    Text(
+                                        if (needsWords) marked(p.name, b.keywords) else androidx.compose.ui.text.AnnotatedString(p.name),
+                                        fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, color = if (ok || d == null) C.Text else C.Muted, modifier = Modifier.weight(1f),
+                                    )
                                     if (p.id in checking) PingSpinner() else Text(
                                         if (d != null && d > 0 && !ok) "${d} мс > порога" else delayText(d),
                                         fontSize = 13.sp,
@@ -508,6 +535,33 @@ fun BlockEditorDialog(
                                 }
                             }
                             if (preview.size > 30) Text("ещё ${preview.size - 30}", fontSize = 12.sp, color = C.Muted, modifier = Modifier.padding(14.dp))
+                        }
+                    } else if (needsWords) {
+                        Text(
+                            if (b.keywords.isEmpty()) "Добавьте слово или нажмите на сервер ниже" else "Ни один сервер не подходит",
+                            fontSize = 13.sp, color = C.Muted,
+                        )
+                    }
+                    // Остальные серверы подписки (или всех подписок): видно, из чего выбирать и какие
+                    // слова писать; нажатие дописывает название сервера в слова
+                    if (rest.isNotEmpty()) {
+                        Text("Не подходят · ${rest.size}", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        Column(
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(C.Surface)
+                                .border(BorderStroke(1.dp, C.Border), RoundedCornerShape(14.dp)),
+                        ) {
+                            rest.take(50).forEach { p ->
+                                Row(
+                                    Modifier.fillMaxWidth()
+                                        .clickable(role = Role.Button, onClickLabel = "Добавить название в слова") { addWords(listOf(p.name)) }
+                                        .heightIn(min = 44.dp).padding(horizontal = 14.dp, vertical = 11.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(p.name, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, color = C.Muted, modifier = Modifier.weight(1f))
+                                    Text("+ в слова", fontSize = 12.sp, color = C.Muted)
+                                }
+                            }
+                            if (rest.size > 50) Text("ещё ${rest.size - 50}", fontSize = 12.sp, color = C.Muted, modifier = Modifier.padding(14.dp))
                         }
                     }
                 }
@@ -601,5 +655,19 @@ fun ChoiceChip(text: String, selected: Boolean, modifier: Modifier, onClick: () 
         contentAlignment = Alignment.Center,
     ) {
         Text(text, fontSize = 13.sp, color = if (selected) C.AccentText else C.Text)
+    }
+}
+
+/** Название сервера с подсвеченным словом блока (первое совпадение в названии). */
+private fun marked(name: String, words: List<String>): androidx.compose.ui.text.AnnotatedString {
+    var at = -1
+    var len = 0
+    words.map(String::trim).filter(String::isNotEmpty).forEach { w ->
+        val i = name.indexOf(w, ignoreCase = true)
+        if (i >= 0 && (at < 0 || i < at)) { at = i; len = w.length }
+    }
+    return androidx.compose.ui.text.buildAnnotatedString {
+        append(name)
+        if (at >= 0) addStyle(androidx.compose.ui.text.SpanStyle(color = C.AccentText, fontWeight = FontWeight.SemiBold), at, at + len)
     }
 }

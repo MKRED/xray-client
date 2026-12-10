@@ -842,7 +842,7 @@ private fun ActionTile(label: String, icon: ImageVector, modifier: Modifier, ena
 /** Простой перенос чипов по строкам. */
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-private fun FlowChips(content: @Composable () -> Unit) {
+internal fun FlowChips(content: @Composable () -> Unit) {
     androidx.compose.foundation.layout.FlowRow(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(C.Surface)
             .border(BorderStroke(1.dp, C.Border), RoundedCornerShape(14.dp)).padding(10.dp),
@@ -852,7 +852,7 @@ private fun FlowChips(content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun TextInputDialog(title: String, initial: String, hint: String? = null, onDone: (String) -> Unit, onClose: () -> Unit) {
+internal fun TextInputDialog(title: String, initial: String, hint: String? = null, onDone: (String) -> Unit, onClose: () -> Unit) {
     var text by remember { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(initial, androidx.compose.ui.text.TextRange(initial.length))) }
     val focus = remember { androidx.compose.ui.focus.FocusRequester() }
     // Курсор сразу в поле — клавиатура открывается сама
