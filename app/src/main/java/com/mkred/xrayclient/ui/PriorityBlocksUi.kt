@@ -184,7 +184,37 @@ fun PriorityBlocksList(vm: MainViewModel, modifier: Modifier) {
 }
 
 /** Перестановка блоков: 0,22 с, быстрый старт и мягкая остановка — как в окне на Windows. */
-private val slideSpec = tween<IntOffset>(220, easing = CubicBezierEasing(0.2f, 0f, 0f, 1f))
+/**
+ * Зелёная рамка у перемещённого блока: держится, пока блок едет, потом за секунду гаснет.
+ * [flash] — номер нажатия: подсветка перезапускается на каждом, 0 — нет подсветки.
+ */
+@Composable
+internal fun Modifier.movedGlow(flash: Int, radius: androidx.compose.ui.unit.Dp): Modifier {
+    val glow = remember { Animatable(0f) }
+    LaunchedEffect(flash) {
+        if (flash > 0) {
+            glow.snapTo(1f)
+            delay(400)
+            glow.animateTo(0f, tween(800, easing = LinearOutSlowInEasing))
+        } else glow.animateTo(0f, tween(200))
+    }
+    return drawWithContent {
+        drawContent()
+        val a = glow.value
+        if (a > 0f) {
+            val w = 2.dp.toPx()
+            drawRoundRect(
+                color = C.Accent.copy(alpha = a),
+                topLeft = Offset(w / 2, w / 2),
+                size = Size(size.width - w, size.height - w),
+                cornerRadius = CornerRadius(radius.toPx() - w / 2),
+                style = Stroke(w),
+            )
+        }
+    }
+}
+
+internal val slideSpec = tween<IntOffset>(220, easing = CubicBezierEasing(0.2f, 0f, 0f, 1f))
 
 @Composable
 private fun BlockCard(
@@ -206,32 +236,10 @@ private fun BlockCard(
 ) {
     val active = status == BlockStatus.ACTIVE
     val shape = RoundedCornerShape(16.dp)
-    // Зелёная рамка у перемещённого блока: держится, пока блок едет, потом за секунду гаснет
-    val glow = remember { Animatable(0f) }
-    LaunchedEffect(flash) {
-        if (flash > 0) {
-            glow.snapTo(1f)
-            delay(400)
-            glow.animateTo(0f, tween(800, easing = LinearOutSlowInEasing))
-        } else glow.animateTo(0f, tween(200))
-    }
     Column(
         modifier
             .fillMaxWidth()
-            .drawWithContent {
-                drawContent()
-                val a = glow.value
-                if (a > 0f) {
-                    val w = 2.dp.toPx()
-                    drawRoundRect(
-                        color = C.Accent.copy(alpha = a),
-                        topLeft = Offset(w / 2, w / 2),
-                        size = Size(size.width - w, size.height - w),
-                        cornerRadius = CornerRadius(16.dp.toPx() - w / 2),
-                        style = Stroke(w),
-                    )
-                }
-            }
+            .movedGlow(flash, 16.dp)
             .clip(shape)
             .background(if (active) C.AccentBg else C.Surface)
             .border(BorderStroke(1.dp, if (active) C.AccentBorder else C.Border), shape)

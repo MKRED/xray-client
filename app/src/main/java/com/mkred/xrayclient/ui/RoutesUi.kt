@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -60,6 +61,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mkred.xrayclient.core.Blocks
@@ -345,6 +347,12 @@ private fun RouteEditorDialog(vm: MainViewModel, routeId: String, onClose: () ->
     var picking by remember { mutableStateOf(false) }
     var adding by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<Pair<PriorityBlock, Boolean>?>(null) }
+    // Последний перемещённый блок и номер нажатия — для зелёной рамки, как в «Приоритете»
+    var moved by remember { mutableStateOf<Pair<String, Int>?>(null) }
+    fun moveBlock(id: String, delta: Int) {
+        moved = id to ((moved?.second ?: 0) + 1)
+        upd { it.copy(blocks = it.blocks.moved(id, delta)) }
+    }
     var confirmDelete by remember { mutableStateOf(false) }
     val now = routeNow(r, vpn, delays)
     val mobile = remember(data) { NetworkState.isMobile() }
@@ -437,12 +445,22 @@ private fun RouteEditorDialog(vm: MainViewModel, routeId: String, onClose: () ->
                         fontSize = 13.sp, color = C.Warn,
                     )
                 }
-                r.blocks.forEachIndexed { i, b ->
+                // Блоки одной высоты едут на новое место, как в «Приоритете». Список не прокручивается
+                // сам (его прокручивает весь экран), поэтому высота ограничена, а не бесконечна
+                if (r.blocks.isNotEmpty()) LazyColumn(
+                    Modifier.fillMaxWidth().heightIn(max = 4000.dp),
+                    userScrollEnabled = false,
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                itemsIndexed(r.blocks, key = { _, b -> b.id }) { i, b ->
                     val cands = Blocks.candidates(b, data, usable)
                     val active = i == activeIdx
                     Row(
                         Modifier
+                            .zIndex(if (moved?.first == b.id) 1f else 0f)
+                            .animateItem(fadeInSpec = null, fadeOutSpec = null, placementSpec = slideSpec)
                             .fillMaxWidth()
+                            .movedGlow(moved?.takeIf { it.first == b.id }?.second ?: 0, 14.dp)
                             .clip(RoundedCornerShape(14.dp))
                             .background(if (active) C.AccentBg else C.Surface)
                             .clickable(role = Role.Button) { editing = b to false }
@@ -462,14 +480,15 @@ private fun RouteEditorDialog(vm: MainViewModel, routeId: String, onClose: () ->
                             RouteBlockFoot(b, cands, delays, if (active) vpn.routeServers[r.id] else null)
                         }
                         IconButton(
-                            onClick = { upd { it.copy(blocks = it.blocks.moved(b.id, -1)) } },
+                            onClick = { moveBlock(b.id, -1) },
                             enabled = i > 0, modifier = Modifier.size(36.dp),
                         ) { Icon(Icons.Up, contentDescription = "Выше", tint = if (i > 0) C.Muted else C.Border, modifier = Modifier.size(18.dp)) }
                         IconButton(
-                            onClick = { upd { it.copy(blocks = it.blocks.moved(b.id, 1)) } },
+                            onClick = { moveBlock(b.id, 1) },
                             enabled = i < r.blocks.lastIndex, modifier = Modifier.size(36.dp),
                         ) { Icon(Icons.Down, contentDescription = "Ниже", tint = if (i < r.blocks.lastIndex) C.Muted else C.Border, modifier = Modifier.size(18.dp)) }
                     }
+                }
                 }
                 OutlinedButton(
                     onClick = { adding = true },
