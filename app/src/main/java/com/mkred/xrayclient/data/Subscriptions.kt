@@ -61,14 +61,32 @@ object Subscriptions {
         }
     }
 
-    /** Добавить одиночную ссылку (vless://… и т.п.) или несколько ссылок построчно. */
-    fun addLinks(text: String): Int {
-        val parsed = LinkParser.parseMany(text)
-        AppLog.i(TAG, "Добавление ссылок вручную: распознано ${parsed.size}")
-        if (parsed.isNotEmpty()) {
-            AppStore.update { d -> d.copy(profiles = d.profiles + parsed.map { StoredProfile(it.link, null) }) }
+    /**
+     * Итог добавления по ссылке: [added] — новые серверы, [existing] — уже были в списке
+     * (сервер и где он: название подписки или null — «Мои серверы»).
+     */
+    class AddResult(val added: Int, val existing: List<Pair<Profile, String?>>)
+
+    /**
+     * Добавить одиночную ссылку (vless://… и т.п.) или несколько ссылок построчно.
+     * Сервер с теми же адресом, портом, ключом и транспортом, что уже есть (в подписке или
+     * в «Моих серверах»), не добавляется: у него тот же id, и список показал бы только один из
+     * двух — раньше такая ссылка «добавлялась», но в «Моих серверах» не появлялась.
+     */
+    fun addLinks(text: String): AddResult {
+        val parsed = LinkParser.parseMany(text).distinctBy { it.id }
+        val have = AppStore.profiles.value.associateBy { it.id }
+        val (dup, fresh) = parsed.partition { it.id in have }
+        val d = AppStore.data.value
+        val existing = dup.map { p ->
+            val old = have.getValue(p.id)
+            old to old.subscriptionId?.let { sid -> d.subscriptions.firstOrNull { it.id == sid }?.name ?: "?" }
         }
-        return parsed.size
+        AppLog.i(TAG, "Добавление ссылок вручную: распознано ${parsed.size}, новых ${fresh.size}, уже есть ${dup.size}")
+        if (fresh.isNotEmpty()) {
+            AppStore.update { s -> s.copy(profiles = s.profiles + fresh.map { StoredProfile(it.link, null) }) }
+        }
+        return AddResult(fresh.size, existing)
     }
 
     fun removeProfile(id: String) = AppStore.update { d ->

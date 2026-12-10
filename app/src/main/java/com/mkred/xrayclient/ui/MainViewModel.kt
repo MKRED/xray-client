@@ -296,8 +296,15 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     }
 
     fun addLinks(text: String) {
-        val n = Subscriptions.addLinks(text)
-        message.value = if (n > 0) "Добавлено серверов: $n" else "Не нашёл поддерживаемых ссылок"
+        val r = Subscriptions.addLinks(text)
+        val where = { sub: String? -> if (sub == null) "в «Моих серверах»" else "в подписке «$sub»" }
+        message.value = when {
+            r.added == 0 && r.existing.isEmpty() -> "Не нашёл поддерживаемых ссылок"
+            r.existing.isEmpty() -> "Добавлено серверов: ${r.added}"
+            r.added == 0 && r.existing.size == 1 -> r.existing[0].let { (p, sub) -> "Этот сервер уже есть ${where(sub)}: «${p.name}»" }
+            r.added == 0 -> "Эти серверы уже есть: ${r.existing.size}"
+            else -> "Добавлено серверов: ${r.added}, уже были: ${r.existing.size}"
+        }
     }
 
     fun removeProfile(id: String) = Subscriptions.removeProfile(id)
