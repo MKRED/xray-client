@@ -216,7 +216,7 @@ private fun SourcesList(vm: MainViewModel, onOpenSub: (String) -> Unit, onOpenSe
             title = { Text("Новая подписка") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(url, { url = it }, label = { Text("Ссылка https://…") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(url, { url = it }, label = { Text("Ссылка https://…") }, minLines = 2, maxLines = 4, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(name, { name = it }, label = { Text("Название (необязательно)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 }
             },
@@ -895,7 +895,6 @@ private fun EditSubscriptionDialog(name: String, url: String, onDone: (String, S
         title = { Text("Изменить подписку") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(n, { n = it }, label = { Text("Название") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(
                     u, { u = it }, label = { Text("Ссылка https://…") },
                     minLines = 2, maxLines = 4, isError = !urlOk,
@@ -910,6 +909,7 @@ private fun EditSubscriptionDialog(name: String, url: String, onDone: (String, S
                     },
                     modifier = Modifier.fillMaxWidth(),
                 )
+                OutlinedTextField(n, { n = it }, label = { Text("Название") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             }
         },
         confirmButton = {
