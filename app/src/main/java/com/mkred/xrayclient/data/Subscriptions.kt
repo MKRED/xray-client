@@ -22,6 +22,30 @@ object Subscriptions {
         return refresh(sub.id)
     }
 
+    /**
+     * Изменить название и ссылку подписки. id остаётся прежним, поэтому блоки приоритетов,
+     * маршруты и исключения по словам продолжают на неё ссылаться. Если ссылка поменялась,
+     * серверы сразу скачиваются по новой; при ошибке старые серверы остаются.
+     * Возвращает null, если ссылка не менялась.
+     */
+    suspend fun edit(id: String, name: String, url: String): Result<Int>? {
+        val old = AppStore.data.value.subscriptions.firstOrNull { it.id == id } ?: return null
+        val newUrl = url.trim()
+        val urlChanged = newUrl.isNotEmpty() && newUrl != old.url
+        AppStore.update { d ->
+            d.copy(subscriptions = d.subscriptions.map {
+                if (it.id != id) it else it.copy(
+                    name = name.trim().ifEmpty { it.name },
+                    url = if (urlChanged) newUrl else it.url,
+                    lastError = if (urlChanged) null else it.lastError,
+                )
+            })
+        }
+        if (!urlChanged) return null
+        AppLog.i(TAG, "«${old.name}»: ссылка изменена (${URL(old.url).host} → ${runCatching { URL(newUrl).host }.getOrDefault("?")}), обновляю")
+        return refresh(id)
+    }
+
     fun remove(id: String) = AppStore.update { d ->
         d.copy(
             subscriptions = d.subscriptions.filter { it.id != id },
