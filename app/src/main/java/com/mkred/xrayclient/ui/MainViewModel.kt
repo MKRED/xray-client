@@ -259,6 +259,15 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
 
     fun renameSubscription(id: String, name: String) = AppStore.renameSubscription(id, name)
 
+    /** Название меняется сразу; новая ссылка тут же скачивается, при ошибке серверы остаются прежние. */
+    fun editSubscription(id: String, name: String, url: String) = viewModelScope.launch {
+        busy.value = true
+        Subscriptions.edit(id, name, url)
+            ?.onSuccess { message.value = "Ссылка сохранена. Серверов: $it"; XrayVpnService.reselect(app) }
+            ?.onFailure { message.value = "Ссылка сохранена, но подписка не загрузилась: ${it.message}. Серверы пока прежние." }
+        busy.value = false
+    }
+
     /** Подключиться к конкретному серверу: ручной режим на него. */
     fun connectTo(id: String) {
         AppLog.i("Settings", "Подключение к выбранному серверу")

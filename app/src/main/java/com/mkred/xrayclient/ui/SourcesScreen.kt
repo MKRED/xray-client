@@ -330,7 +330,7 @@ private fun SubscriptionDetail(
 
         Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             ActionTile("Обновить", Icons.Refresh, Modifier.weight(1f), enabled = !busy) { vm.refreshSubscription(sub.id) }
-            ActionTile("Переименовать", Icons.Pencil, Modifier.weight(1f)) { rename = true }
+            ActionTile("Изменить", Icons.Pencil, Modifier.weight(1f)) { rename = true }
             ActionTile("Копировать ссылку", Icons.Copy, Modifier.weight(1f)) {
                 copyToClipboard(context, sub.url)
                 vm.message.value = "Ссылка на подписку скопирована"
@@ -442,7 +442,11 @@ private fun SubscriptionDetail(
             danger = false,
         )
     }
-    if (rename) TextInputDialog("Название подписки", sub.name, onDone = { vm.renameSubscription(sub.id, it); rename = false }, onClose = { rename = false })
+    if (rename) EditSubscriptionDialog(
+        sub.name, sub.url,
+        onDone = { n, u -> vm.editSubscription(sub.id, n, u); rename = false },
+        onClose = { rename = false },
+    )
     if (addWord) TextInputDialog(
         "Исключать серверы, если в названии есть", "",
         hint = "Например: Россия или осталось. Регистр не важен.",
@@ -647,7 +651,7 @@ private fun ServerDetail(vm: MainViewModel, id: String, onToggleVpn: () -> Unit,
         }
 
         Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (isManual) ActionTile("Переименовать", Icons.Pencil, Modifier.weight(1f)) { rename = true }
+            if (isManual) ActionTile("Изменить", Icons.Pencil, Modifier.weight(1f)) { rename = true }
             ActionTile("Копировать ссылку", Icons.Copy, Modifier.weight(1f)) {
                 copyToClipboard(context, p.link)
                 vm.message.value = "Ссылка на сервер скопирована"
@@ -875,6 +879,44 @@ internal fun TextInputDialog(title: String, initial: String, hint: String? = nul
             )
         },
         confirmButton = { TextButton(onClick = { onDone(text.text) }, enabled = text.text.isNotBlank()) { Text("Сохранить") } },
+        dismissButton = { TextButton(onClick = onClose) { Text("Отмена") } },
+    )
+}
+
+/** Изменить название и ссылку подписки. Ссылка открыта целиком, чтобы её можно было поправить. */
+@Composable
+private fun EditSubscriptionDialog(name: String, url: String, onDone: (String, String) -> Unit, onClose: () -> Unit) {
+    var n by remember { mutableStateOf(name) }
+    var u by remember { mutableStateOf(url) }
+    val urlOk = u.trim().startsWith("http://") || u.trim().startsWith("https://")
+    val urlChanged = u.trim() != url
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("Изменить подписку") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(n, { n = it }, label = { Text("Название") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(
+                    u, { u = it }, label = { Text("Ссылка https://…") },
+                    minLines = 2, maxLines = 4, isError = !urlOk,
+                    supportingText = {
+                        Text(
+                            when {
+                                !urlOk -> "Ссылка должна начинаться с https://"
+                                urlChanged -> "После сохранения серверы скачаются по новой ссылке"
+                                else -> "Блоки и исключения по словам сохранятся"
+                            },
+                        )
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onDone(n, u) }, enabled = urlOk && n.isNotBlank() && (urlChanged || n.trim() != name)) {
+                Text(if (urlChanged) "Сохранить и обновить" else "Сохранить")
+            }
+        },
         dismissButton = { TextButton(onClick = onClose) { Text("Отмена") } },
     )
 }
