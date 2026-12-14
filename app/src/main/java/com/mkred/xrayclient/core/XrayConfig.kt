@@ -269,7 +269,7 @@ object XrayConfig {
         put("settings", JSONObject().apply {
             put("address", p.address)
             put("port", p.port)
-            put("level", 8)
+            if (p.protocol != Protocol.HYSTERIA) put("level", 8)
             when (p.protocol) {
                 Protocol.VLESS -> {
                     put("id", p.secret)
@@ -280,6 +280,7 @@ object XrayConfig {
                     put("id", p.secret)
                     put("security", p.method ?: "auto")
                 }
+                Protocol.HYSTERIA -> put("version", 2)
                 Protocol.TROJAN -> put("password", p.secret)
                 Protocol.SHADOWSOCKS -> {
                     put("password", p.secret)
@@ -318,6 +319,14 @@ object XrayConfig {
         }
 
         when (network) {
+            "hysteria" -> {
+                put("hysteriaSettings", JSONObject().put("version", 2).put("auth", p.secret))
+                p.salamanderPassword?.let { password ->
+                    val mask = JSONObject().put("type", "salamander")
+                        .put("settings", JSONObject().put("password", password))
+                    put("finalmask", JSONObject().put("udp", JSONArray().put(mask)))
+                }
+            }
             "ws" -> put("wsSettings", JSONObject().apply {
                 put("path", p.path ?: "/")
                 p.host?.let { put("host", it) }

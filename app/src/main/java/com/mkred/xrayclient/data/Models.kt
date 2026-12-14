@@ -2,7 +2,7 @@ package com.mkred.xrayclient.data
 
 import java.security.MessageDigest
 
-enum class Protocol { VLESS, VMESS, TROJAN, SHADOWSOCKS }
+enum class Protocol { VLESS, VMESS, TROJAN, SHADOWSOCKS, HYSTERIA }
 
 /** Тип блока в режиме «Приоритет». */
 enum class BlockType(val title: String) {
@@ -97,7 +97,7 @@ data class Profile(
     val protocol: Protocol,
     val address: String,
     val port: Int,
-    /** UUID для VLESS/VMess, пароль для Trojan/Shadowsocks. */
+    /** UUID для VLESS/VMess, пароль для Trojan/Shadowsocks/Hysteria 2. */
     val secret: String,
     /** Шифрование: encryption для VLESS, security для VMess, method для SS. */
     val method: String? = null,
@@ -124,6 +124,7 @@ data class Profile(
     val pinnedCertSha256: String? = null,
     /** Имена, по которым проверять сертификат вместо SNI (vcn), через запятую. */
     val verifyCertByName: String? = null,
+    val salamanderPassword: String? = null,
     val link: String,
     val subscriptionId: String? = null,
 ) {
@@ -138,12 +139,14 @@ data class Profile(
             .take(8).joinToString("") { "%02x".format(it) }
     }
 
+    val transportLabel: String get() = if (protocol == Protocol.HYSTERIA) "QUIC" else network
+
     val subtitle: String
         get() = buildString {
-            append(protocol.name.lowercase().replaceFirstChar { it.uppercase() })
+            append(if (protocol == Protocol.HYSTERIA) "Hysteria 2" else protocol.name.lowercase().replaceFirstChar { it.uppercase() })
             if (security == "reality") append(" · Reality")
             else if (security == "tls") append(" · TLS")
-            if (network != "tcp") append(" · ").append(network)
+            if (network != "tcp") append(" · ").append(transportLabel)
         }
 }
 

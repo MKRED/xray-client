@@ -165,7 +165,7 @@ object AppLog {
 /** Убирает из лога то, что не стоит пересылать: UUID, ссылки на серверы и подписки. */
 object Sanitizer {
     private val uuid = Regex("""\b([0-9a-fA-F]{4})[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b""")
-    private val proxyLink = Regex("""\b(vless|vmess|trojan|ss|hysteria2|hy2)://\S+""")
+    private val proxyLink = Regex("""(?i)\b(vless|vmess|trojan|ss|hysteria2|hy2)://\S+""")
     private val httpUrl = Regex("""(https?://[^/\s?#]+)[/?#]\S*""")
 
     fun clean(s: String): String = s

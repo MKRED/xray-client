@@ -183,7 +183,7 @@ private fun SourcesList(vm: MainViewModel, onOpenSub: (String) -> Unit, onOpenSe
         // ---- свои серверы ----
         SectionLabel("МОИ СЕРВЕРЫ")
         if (manual.isEmpty()) {
-            EmptyHint("Здесь будут серверы, добавленные по ссылке vless://, vmess://, trojan:// или ss://.")
+            EmptyHint("Здесь будут серверы, добавленные по ссылке vless://, vmess://, trojan://, ss://, hy2:// или hysteria2://.")
         } else {
             GroupCard {
                 manual.forEachIndexed { i, p ->
@@ -234,7 +234,7 @@ private fun SourcesList(vm: MainViewModel, onOpenSub: (String) -> Unit, onOpenSe
             text = {
                 OutlinedTextField(
                     value = text, onValueChange = { text = it },
-                    label = { Text("vless://, vmess://, trojan://, ss://") },
+                    label = { Text("Ссылки на серверы, включая hy2://") },
                     supportingText = { Text("Можно несколько ссылок, каждую с новой строки") },
                     minLines = 3, modifier = Modifier.fillMaxWidth(),
                 )
@@ -630,9 +630,14 @@ private fun ServerDetail(vm: MainViewModel, id: String, onToggleVpn: () -> Unit,
         SectionLabel("ПАРАМЕТРЫ")
         GroupCard {
             val rows = buildList {
-                add("Протокол" to (p.protocol.name.let { if (it == "SHADOWSOCKS") "Shadowsocks" else it } + (p.flow?.let { " · $it" } ?: "")))
+                add("Протокол" to (when (p.protocol) {
+                    Protocol.HYSTERIA -> "Hysteria 2"
+                    Protocol.SHADOWSOCKS -> "Shadowsocks"
+                    else -> p.protocol.name
+                } + (p.flow?.let { " · $it" } ?: "")))
                 add("Адрес" to "${p.address}:${p.port}")
-                if (p.protocol != Protocol.SHADOWSOCKS) add("Транспорт" to p.network)
+                if (p.protocol != Protocol.SHADOWSOCKS) add("Транспорт" to p.transportLabel)
+                if (p.salamanderPassword != null) add("Маскировка" to "Salamander")
                 add("Безопасность" to when (p.security) { "reality" -> "Reality"; "tls" -> "TLS"; "none" -> "нет"; else -> p.security })
                 p.sni?.let { add("SNI" to it) }
                 p.fingerprint?.let { add("Отпечаток" to it) }
@@ -793,6 +798,7 @@ private fun ProtocolBadge(protocol: Protocol, size: androidx.compose.ui.unit.Dp)
         Protocol.VLESS -> "VLESS"
         Protocol.VMESS -> "VMESS"
         Protocol.TROJAN -> "TRJ"
+        Protocol.HYSTERIA -> "HY2"
         Protocol.SHADOWSOCKS -> "SS"
     }
     Box(
@@ -939,7 +945,7 @@ private fun securityText(p: Profile): String = buildList {
         "reality" -> add("Reality")
         "tls" -> add("TLS")
     }
-    if (p.protocol != Protocol.SHADOWSOCKS && p.network != "tcp" && p.network != "raw") add(p.network)
+    if (p.protocol != Protocol.SHADOWSOCKS && p.network != "tcp" && p.network != "raw") add(p.transportLabel)
     if (isEmpty()) add(p.protocol.name.lowercase())
 }.joinToString(" · ")
 

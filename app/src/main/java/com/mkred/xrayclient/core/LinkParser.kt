@@ -7,7 +7,7 @@ import java.net.URLDecoder
 import java.util.Base64
 
 /**
- * Разбор ссылок vless://, vmess://, trojan://, ss:// и содержимого подписок.
+ * Разбор ссылок vless://, vmess://, trojan://, ss://, hy2://, hysteria2:// и содержимого подписок.
  */
 object LinkParser {
 
@@ -27,12 +27,49 @@ object LinkParser {
             "vless" -> parseStandard(link, Protocol.VLESS)
             "trojan" -> parseStandard(link, Protocol.TROJAN)
             "vmess" -> parseVmess(link)
+            "hy2", "hysteria2" -> parseHysteria(link)
             "ss" -> parseShadowsocks(link)
             else -> null
         }
     }.getOrNull()
 
-    // ---- vless:// и trojan:// : scheme://secret@host:port?query#name ----
+    private fun parseHysteria(link: String): Profile? {
+        val uri = java.net.URI(link.substringBefore('#'))
+        if (uri.rawPath !in listOf("", "/") || uri.rawAuthority.endsWith(':')) return null
+        val host = uri.host?.removeSurrounding("[", "]") ?: return null
+        val port = if (uri.port == -1) 443 else uri.port
+        if (port !in 1..65535) return null
+        val q = parseQuery(uri.rawQuery.orEmpty())
+        val pin = (q["pinSHA256"] ?: q["pcs"])?.replace(":", "")?.lowercase()
+        if (pin != null && !pin.matches(Regex("[0-9a-f]{64}"))) return null
+        val password = when (q["obfs"]?.lowercase()) {
+            null -> null
+            "salamander" -> q["obfs-password"] ?: return null
+            else -> return null
+        }
+        val insecure = q["insecure"] ?: q["allowInsecure"]
+        return Profile(
+            name = urlDecode(link.substringAfter('#', "")).ifEmpty { host },
+            protocol = Protocol.HYSTERIA,
+            address = host,
+            port = port,
+            secret = uri.userInfo.orEmpty(),
+            network = "hysteria",
+            security = "tls",
+            sni = q["sni"],
+            alpn = "h3",
+            allowInsecure = insecure == "1" || insecure.equals("true", ignoreCase = true),
+            pinnedCertSha256 = pin,
+            salamanderPassword = password,
+            link = link,
+        )
+    }
+
+    private fun parseQuery(query: String) = query.split('&').filter { '=' in it }.associate {
+        it.substringBefore('=') to urlDecode(it.substringAfter('='))
+    }.filterValues { it.isNotEmpty() }
+
+    // ---- vless://, hy2://, hysteria2:// и trojan:// : scheme://secret@host:port?query#name ----
 
     private fun parseStandard(link: String, protocol: Protocol): Profile? {
         val u = SimpleUri.parse(link) ?: return null
@@ -162,9 +199,7 @@ object LinkParser {
                 val authority = noFragment.substringBefore('?').trimEnd('/')
                 val userInfo = LinkParser.urlDecode(authority.substringBeforeLast('@'))
                 val (host, port) = LinkParser.splitHostPort(authority.substringAfterLast('@')) ?: return null
-                val query = queryStr.split('&').filter { '=' in it }.associate {
-                    it.substringBefore('=') to LinkParser.urlDecode(it.substringAfter('='))
-                }.filterValues { it.isNotEmpty() }
+                val query = parseQuery(queryStr)
                 return SimpleUri(userInfo, host, port, query, fragment)
             }
         }

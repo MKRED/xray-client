@@ -2,7 +2,9 @@
 
 Личный VPN-клиент для Android на Kotlin + Jetpack Compose с ядром Xray. Только для себя, в магазины не публикуется.
 
-Поддерживаемые ссылки: `vless://` (в том числе Reality), `vmess://`, `trojan://`, `ss://`. Транспорты: tcp/raw, ws, grpc, httpupgrade, xhttp (h2/http приводятся к xhttp).
+Поддерживаемые ссылки: `vless://` (в том числе Reality), `vmess://`, `trojan://`, `ss://`, `hy2://` и `hysteria2://`. Транспорты: tcp/raw, ws, grpc, httpupgrade, xhttp (h2/http приводятся к xhttp).
+
+Hysteria 2 работает через QUIC и TLS. Можно импортировать отдельные ссылки и подписки, включая Base64. Поддерживаются SNI, Salamander (`obfs=salamander&obfs-password=…`) и SHA-256 сертификата (`pinSHA256` или `pcs`). Если порт не указан, используется 443. Диапазоны портов не поддерживаются. Параметр `insecure=1` не отключает проверку сертификата.
 
 ## Что умеет
 
