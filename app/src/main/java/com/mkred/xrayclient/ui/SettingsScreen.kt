@@ -64,7 +64,8 @@ private enum class SettingsPage(val title: String) {
 @Composable
 fun SettingsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
     val data by vm.data.collectAsStateWithLifecycle()
-    val update by vm.update.collectAsStateWithLifecycle()
+    val offer by vm.offer.collectAsStateWithLifecycle()
+    val update = offer.release
     val progress by vm.updateProgress.collectAsStateWithLifecycle()
     val checking by vm.checkingUpdate.collectAsStateWithLifecycle()
     val geoUpdating by vm.geoUpdating.collectAsStateWithLifecycle()
@@ -612,34 +613,17 @@ fun SettingsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
                 }
                 SettingsPage.ABOUT -> {
         Panel {
-            Text("О приложении", fontWeight = FontWeight.SemiBold)
-            Text("Версия ${BuildConfig.VERSION_NAME}", fontSize = T.t13, color = C.Muted)
+            Text("Обновления", fontWeight = FontWeight.SemiBold)
+            Text("Установлена версия ${BuildConfig.VERSION_NAME}", fontSize = T.t13, color = C.Muted)
             Text(remember { XrayCore.version() }, fontSize = T.t12, color = C.Muted)
-            Text(
-                "github.com/${BuildConfig.UPDATE_REPO}",
-                fontSize = T.t13,
-                color = C.AccentText,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .clickable(role = Role.Button) {
-                        // На ТВ браузера может не быть
-                        runCatching {
-                            context.startActivity(
-                                Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://github.com/${BuildConfig.UPDATE_REPO}"))
-                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                            )
-                        }
-                    }
-                    .padding(vertical = 8.dp),
-            )
-            val r = update
-            if (r != null) {
-                Text("Доступна версия ${r.tag}", fontSize = T.t13, color = C.AccentText)
-                UpdateAction(progress, onInstall = { vm.installUpdate() }, onCancel = { vm.cancelUpdate() })
-            } else {
-                OutlinedButton(onClick = { vm.checkUpdate() }, enabled = !checking) {
-                    Text(if (checking) "Проверяю…" else "Проверить обновления", color = C.Text)
-                }
+            OutlinedButton(
+                onClick = { vm.checkUpdate() },
+                enabled = !checking && progress == null,
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text(if (checking) "Проверяю…" else "Проверить обновления") }
+            if (update != null) {
+                androidx.compose.material3.HorizontalDivider(color = C.Border)
+                UpdateAction(vm, offer)
             }
         }
         SettingsGroup {
@@ -660,6 +644,16 @@ fun SettingsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
             "Обновления проверяются при запуске приложения, а ставятся только по кнопке. Когда VPN выключен, скачиваются напрямую.",
             fontSize = T.t12, color = C.Muted, modifier = Modifier.padding(horizontal = 4.dp),
         )
+        SettingsGroup {
+            SettingsRow(
+                Icons.GitHub, IconTone.GRAY, "CrossWay на GitHub", "Исходный код и релизы",
+                trailing = { Icon(Icons.ExternalLink, contentDescription = null, tint = C.Muted, modifier = Modifier.size(18.dp)) },
+            ) {
+                val url = android.net.Uri.parse("https://github.com/${BuildConfig.UPDATE_REPO}")
+                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, url)) }
+                    .onFailure { vm.message.value = "Не удалось открыть браузер. $url" }
+            }
+        }
                 }
             }
             Box(Modifier.height(16.dp))
@@ -726,7 +720,7 @@ private fun SettingsRow(
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             // Длинные заголовки («Скачивать обновления через VPN») переносятся, а не обрезаются
-            Text(title, fontSize = T.t16, lineHeight = 20.sp, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            Text(title, fontSize = T.t16, lineHeight = 20.sp)
             Text(subtitle, fontSize = T.t12, color = C.Muted, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
         }
         if (badge) Text(

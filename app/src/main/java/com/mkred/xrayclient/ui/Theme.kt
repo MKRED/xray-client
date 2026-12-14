@@ -86,6 +86,8 @@ fun delayText(ms: Long?): String = when {
 
 /** Простые контурные иконки, без зависимости от material-icons. */
 object Icons {
+    val ExternalLink = icon("external", "M14 3h7v7M21 3L10 14", "M10 4H5a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h13a2 2 0 0 0 2-2v-5")
+    val GitHub = icon("github", "M9 22v-3c-4 1-4-2-6-2m12 5v-4a3 3 0 0 0-1-2.5c3-.3 6-1.5 6-6a5 5 0 0 0-1.5-3.6A5 5 0 0 0 18.4 2S17 1.7 14.5 3a13 13 0 0 0-5 0C7 1.7 5.6 2 5.6 2a5 5 0 0 0-.1 3.9A5 5 0 0 0 4 9.5c0 4.5 3 5.7 6 6A3 3 0 0 0 9 18v1")
     val Power = icon("power", "M12 3v9", "M6.3 7.3a8 8 0 1 0 11.4 0")
     val Servers = icon("servers", "M5 4h14a2 2 0 0 1 2 2v2a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2v-2a2 2 0 0 1 2 -2z",
         "M5 14h14a2 2 0 0 1 2 2v2a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2v-2a2 2 0 0 1 2 -2z")

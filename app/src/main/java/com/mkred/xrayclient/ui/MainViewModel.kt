@@ -17,6 +17,7 @@ import com.mkred.xrayclient.log.AppLog
 import com.mkred.xrayclient.service.VpnStateHolder
 import com.mkred.xrayclient.service.XrayVpnService
 import com.mkred.xrayclient.update.Updater
+import com.mkred.xrayclient.update.UpdateOffer
 import com.mkred.xrayclient.core.Blocks
 import com.mkred.xrayclient.core.NetworkState
 import com.mkred.xrayclient.core.Quality
@@ -42,7 +43,7 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     val checking = XrayCore.checking
     val busy = MutableStateFlow(false)
     val message = MutableStateFlow<String?>(null)
-    val update = MutableStateFlow<Updater.Release?>(null)
+    val offer = MutableStateFlow(UpdateOffer())
     val updateProgress = MutableStateFlow<Updater.Progress?>(null)
     val checkingUpdate = MutableStateFlow(false)
 
@@ -318,15 +319,34 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
 
     fun removeProfile(id: String) = Subscriptions.removeProfile(id)
 
-    fun checkUpdate(silent: Boolean = false) = viewModelScope.launch {
+    fun deferUpdate() {
+        offer.value = offer.value.copy(deferred = true)
+        message.value = "Обновление доступно в настройках → О приложении"
+    }
+
+    fun closeUpdatePrompt() {
+        offer.value = offer.value.copy(needsConfirmation = false)
+    }
+
+    fun checkUpdate(silent: Boolean = false, installing: Boolean = false) = viewModelScope.launch {
+        val current = offer.value
+        if (checkingUpdate.value || updateProgress.value != null || current.needsConfirmation) return@launch
+        if (installing && current.release == null) return@launch
         checkingUpdate.value = true
-        Updater.checkLatest()
-            .also { checkingUpdate.value = false }
-            .onSuccess {
-                update.value = it
-                if (!silent && it == null) message.value = "У вас последняя версия"
-            }
-            .onFailure { if (!silent) message.value = "Не удалось проверить: ${it.message}" }
+        try {
+            Updater.checkLatest().onSuccess { latest ->
+                val next = current.checked(latest, installing)
+                offer.value = next
+                when {
+                    silent -> Unit
+                    latest == null -> message.value = "У вас последняя версия"
+                    !installing -> message.value = "Доступна версия ${latest.tag}"
+                    !next.needsConfirmation -> downloadUpdate(latest)
+                }
+            }.onFailure { if (!silent) message.value = "Не удалось проверить обновления. ${it.message}" }
+        } finally {
+            checkingUpdate.value = false
+        }
     }
 
     // ---- маршруты ----
@@ -447,8 +467,7 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
 
     private var downloadJob: kotlinx.coroutines.Job? = null
 
-    fun installUpdate() {
-        val r = update.value ?: return
+    private fun downloadUpdate(r: Updater.Release) {
         if (updateProgress.value != null) return
         updateProgress.value = Updater.Progress(0, -1)
         val job = viewModelScope.launch {

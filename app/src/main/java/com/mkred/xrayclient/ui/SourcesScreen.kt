@@ -928,7 +928,7 @@ private fun EditSubscriptionDialog(name: String, url: String, onDone: (String, S
 }
 
 @Composable
-private fun ConfirmDialog(title: String, text: String, action: String, onConfirm: () -> Unit, onClose: () -> Unit, danger: Boolean = true) {
+internal fun ConfirmDialog(title: String, text: String, action: String, onConfirm: () -> Unit, onClose: () -> Unit, danger: Boolean = true) {
     AlertDialog(
         onDismissRequest = onClose,
         title = { Text(title) },

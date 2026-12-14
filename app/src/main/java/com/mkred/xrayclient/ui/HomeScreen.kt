@@ -60,8 +60,7 @@ fun HomeScreen(vm: MainViewModel, onToggle: () -> Unit, onOpenServers: () -> Uni
     val delays by vm.delays.collectAsStateWithLifecycle()
     val profiles by vm.usable.collectAsStateWithLifecycle()
     val busy by vm.busy.collectAsStateWithLifecycle()
-    val update by vm.update.collectAsStateWithLifecycle()
-    val progress by vm.updateProgress.collectAsStateWithLifecycle()
+    val offer by vm.offer.collectAsStateWithLifecycle()
     val auto by vm.autoStatus.collectAsStateWithLifecycle()
 
     val on = vpn.status == VpnStatus.CONNECTED
@@ -107,11 +106,8 @@ fun HomeScreen(vm: MainViewModel, onToggle: () -> Unit, onOpenServers: () -> Uni
             }
         }
 
-        update?.let { r ->
-            Panel {
-                Text("Доступно обновление ${r.tag}", fontWeight = FontWeight.SemiBold)
-                UpdateAction(progress, onInstall = { vm.installUpdate() }, onCancel = { vm.cancelUpdate() })
-            }
+        if (offer.release != null && !offer.deferred) {
+            Panel { UpdateAction(vm, offer, onHome = true) }
         }
 
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -258,11 +254,44 @@ fun PrimaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifi
 
 /** Кнопка «Обновить» или, пока идёт загрузка, полоса с процентами, мегабайтами и «Отменить». */
 @Composable
-fun UpdateAction(progress: com.mkred.xrayclient.update.Updater.Progress?, onInstall: () -> Unit, onCancel: () -> Unit) {
-    if (progress == null) {
-        PrimaryButton("Скачать и установить", onClick = onInstall, modifier = Modifier.fillMaxWidth())
+internal fun UpdateAction(vm: MainViewModel, offer: com.mkred.xrayclient.update.UpdateOffer, onHome: Boolean = false) {
+    val release = offer.release ?: return
+    val progress by vm.updateProgress.collectAsStateWithLifecycle()
+    val checking by vm.checkingUpdate.collectAsStateWithLifecycle()
+    Text("Доступна версия ${release.tag}", color = C.AccentText, fontWeight = FontWeight.SemiBold)
+    if (offer.needsConfirmation) {
+        ConfirmDialog(
+            "Версия изменилась",
+            "Последняя версия на GitHub — ${release.tag}. Скачать её и открыть установщик?",
+            "Скачать",
+            onConfirm = {
+                vm.closeUpdatePrompt()
+                vm.checkUpdate(installing = true)
+            },
+            onClose = vm::closeUpdatePrompt,
+            danger = false,
+        )
+    }
+    val active = progress
+    if (active == null) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (!offer.deferred) {
+                androidx.compose.material3.TextButton(onClick = vm::deferUpdate, enabled = !checking) {
+                    Text("Позже")
+                }
+            }
+            PrimaryButton(if (checking && onHome) "Проверяю…" else "Обновить",
+                onClick = { vm.checkUpdate(installing = true) },
+                modifier = Modifier.weight(1f), enabled = !checking)
+        }
         return
     }
+    DownloadProgress(active, vm::cancelUpdate)
+}
+
+@Composable
+private fun DownloadProgress(progress: com.mkred.xrayclient.update.Updater.Progress, onCancel: () -> Unit) {
     val f = progress.fraction
     if (f != null) {
         LinearProgressIndicator(progress = { f }, modifier = Modifier.fillMaxWidth(), color = C.Accent, trackColor = C.Border)
