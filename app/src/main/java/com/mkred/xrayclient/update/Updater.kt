@@ -9,6 +9,7 @@ import com.mkred.xrayclient.BuildConfig
 import com.mkred.xrayclient.core.Net
 import com.mkred.xrayclient.data.AppStore
 import com.mkred.xrayclient.log.AppLog
+import com.mkred.xrayclient.service.VpnStateHolder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -32,7 +33,9 @@ object Updater {
      * Через VPN или напрямую — настройка «Скачивать обновления через VPN».
      * Читается при каждом запросе, поэтому переключатель действует сразу и ядро не трогает.
      */
-    private val viaVpn: Boolean get() = AppStore.data.value.updateViaVpn
+    private fun path() = Net.FixedPath(
+        updatePort(AppStore.data.value, VpnStateHolder.state.value, Net.proxyPort, Net.routePorts),
+    )
 
     /**
      * Номер текущего скачивания. «Отменить» и новое скачивание увеличивают его,
@@ -53,21 +56,22 @@ object Updater {
 
     suspend fun checkLatest(): Result<Release?> = withContext(Dispatchers.IO) {
         runCatching {
-            val release = runCatching { fromApi() }
+            val path = path()
+            val release = runCatching { fromApi(path) }
                 .recoverCatching { e ->
                     AppLog.w("Update", "API GitHub недоступен (${e.message}), пробую страницу релизов")
-                    fromReleasesPage()
+                    fromReleasesPage(path)
                 }.getOrThrow()
             AppLog.i("Update", "Последний релиз ${release.tag}, установлена сборка ${BuildConfig.VERSION_CODE}")
             release.takeIf { it.versionCode > BuildConfig.VERSION_CODE }
         }.onFailure { AppLog.w("Update", "Проверка обновлений: ${it.message}") }
     }
 
-    private fun fromApi(): Release {
+    private fun fromApi(path: Net.FixedPath): Release {
         val json = Net.request(
             "https://api.github.com/repos/${BuildConfig.UPDATE_REPO}/releases/latest",
             headers = mapOf("Accept" to "application/vnd.github+json"),
-            viaVpn = viaVpn,
+            fixedPath = path,
         ) { it.inputStream.bufferedReader().use { r -> r.readText() } }
         val o = JSONObject(json)
         val tag = o.getString("tag_name")
@@ -79,9 +83,9 @@ object Updater {
     }
 
     /** Запасной путь: github.com/…/releases/latest перенаправляет на страницу последнего тега. */
-    private fun fromReleasesPage(): Release {
+    private fun fromReleasesPage(path: Net.FixedPath): Release {
         val repo = BuildConfig.UPDATE_REPO
-        val finalUrl = Net.request("https://github.com/$repo/releases/latest", viaVpn = viaVpn) { it.url.toString() }
+        val finalUrl = Net.request("https://github.com/$repo/releases/latest", fixedPath = path) { it.url.toString() }
         val tag = finalUrl.substringAfterLast("/tag/", "").ifEmpty { error("Не удалось узнать последнюю версию") }
         return Release(codeOf(tag), tag, "https://github.com/$repo/releases/download/$tag/xray-client.apk", "")
     }
@@ -98,13 +102,9 @@ object Updater {
             dir.listFiles()?.forEach { it.delete() }
             val file = File(dir, "update-$my.apk")
             runCatching {
-                val via = viaVpn
-                AppLog.i("Update", "Скачиваю ${release.tag} " + when {
-                    Net.proxyPort == null -> "напрямую (VPN выключен)"
-                    via -> "через VPN"
-                    else -> "напрямую, мимо VPN"
-                })
-                Net.request(release.apkUrl, readTimeout = 30_000, viaVpn = via, onCall = { c ->
+                val path = path()
+                AppLog.i("Update", "Скачиваю ${release.tag} " + if (path.port == null) "напрямую" else "через VPN")
+                Net.request(release.apkUrl, readTimeout = 30_000, fixedPath = path, onCall = { c ->
                     download = c
                     if (cancelled()) c.cancel()
                 }) { conn ->

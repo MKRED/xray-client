@@ -406,11 +406,16 @@ class XrayVpnService : VpnService() {
             val plan = if (routes) XrayConfig.Routes(
                 d.routes.associate { r -> r.id to AppUids.uids(this, r.apps) },
             ) else null
+            val ports = mutableMapOf<String, Int>()
+            for (id in plan?.uids?.keys.orEmpty()) {
+                val port = runCatching { Net.freePort() }.getOrNull() ?: continue
+                if (port != localPort && port !in ports.values) ports[id] = port
+            }
             val targets = if (routes) XrayConfig.routeTags(d, routeTargets)
                 else mapOf(XrayConfig.BALANCER to XrayConfig.serverTag(p!!))
             if (routes) AppUids.attach(this) else AppUids.detach()
             synchronized(coreLock) {
-                fun start(list: List<Profile>) = c.start(XrayConfig.forVpn(list, d.logLevel, localPort, d.bypassRu, d.blockQuic, plan, targets), fd)
+                fun start(list: List<Profile>) = c.start(XrayConfig.forVpn(list, d.logLevel, localPort, d.bypassRu, d.blockQuic, plan, targets, ports), fd)
                 try {
                     start(servers)
                 } catch (e: Exception) {
@@ -426,6 +431,7 @@ class XrayVpnService : VpnService() {
                     throw e
                 }
             }
+            Net.routePorts = ports
             Net.proxyPort = localPort
             AppLog.i(TAG, "Ядро запущено")
             markConnected(p)
@@ -573,6 +579,7 @@ class XrayVpnService : VpnService() {
     }
 
     private fun stopCore() = synchronized(coreLock) {
+        Net.routePorts = emptyMap()
         Net.proxyPort = null
         runCatching { controller?.stop() }
     }

@@ -6,6 +6,12 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.material3.RadioButton
+import com.mkred.xrayclient.data.SelectionMode
+import com.mkred.xrayclient.data.RouteFallback
+import com.mkred.xrayclient.service.VpnStatus
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -626,24 +632,7 @@ fun SettingsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
                 UpdateAction(vm, offer)
             }
         }
-        SettingsGroup {
-            SettingsRow(
-                Icons.Shield, IconTone.BLUE, "Скачивать обновления через VPN",
-                if (data.updateViaVpn) "Через текущий сервер, когда VPN включён" else "Напрямую, мимо VPN",
-                trailing = {
-                    androidx.compose.material3.Switch(
-                        checked = data.updateViaVpn,
-                        onCheckedChange = { vm.setUpdateViaVpn(it) },
-                        modifier = Modifier.focusProperties { canFocus = false },
-                        colors = androidx.compose.material3.SwitchDefaults.colors(checkedTrackColor = C.Accent, checkedThumbColor = C.Bg),
-                    )
-                },
-            ) { vm.setUpdateViaVpn(!data.updateViaVpn) }
-        }
-        Text(
-            "Обновления проверяются при запуске приложения, а ставятся только по кнопке. Когда VPN выключен, скачиваются напрямую.",
-            fontSize = T.t12, color = C.Muted, modifier = Modifier.padding(horizontal = 4.dp),
-        )
+        UpdateRouting(vm)
         SettingsGroup {
             SettingsRow(
                 Icons.GitHub, IconTone.GRAY, "CrossWay на GitHub", "Исходный код и релизы",
@@ -698,18 +687,102 @@ private fun RowDivider() {
 }
 
 @Composable
+private fun UpdateRouting(vm: MainViewModel) {
+    val data by vm.data.collectAsStateWithLifecycle()
+    val vpn by vm.vpn.collectAsStateWithLifecycle()
+    val profiles by vm.profiles.collectAsStateWithLifecycle()
+    val connected = vpn.status == VpnStatus.CONNECTED
+    val via = connected && data.updateViaVpn
+    val routes = via && data.mode == SelectionMode.ROUTES
+    val selected = data.routes.firstOrNull { it.id == data.updateRouteId }
+    SettingsGroup {
+        SettingsRow(
+            Icons.Shield, if (connected) IconTone.BLUE else IconTone.GRAY, "Скачивать обновления через VPN",
+            when {
+                vpn.status == VpnStatus.CONNECTING -> "Подключение к VPN…"
+                !connected -> "VPN выключен · напрямую"
+                !via -> "Напрямую, мимо VPN"
+                routes -> selected?.name?.let { "Маршрут · $it" } ?: "Выберите маршрут ниже"
+                else -> "Через текущий сервер"
+            },
+            enabled = connected,
+            trailing = {
+                androidx.compose.material3.Switch(
+                    checked = via,
+                    enabled = connected,
+                    onCheckedChange = vm::setUpdateViaVpn,
+                    modifier = Modifier.focusProperties { canFocus = false },
+                    colors = androidx.compose.material3.SwitchDefaults.colors(checkedTrackColor = C.Accent, checkedThumbColor = C.Bg),
+                )
+            },
+        ) { vm.setUpdateViaVpn(!via) }
+    }
+    if (routes) {
+        GroupLabel("МАРШРУТ ДЛЯ ОБНОВЛЕНИЙ")
+        if (data.routes.isNotEmpty()) SettingsGroup {
+            Column(Modifier.selectableGroup()) {
+                data.routes.forEachIndexed { index, route ->
+                    if (index > 0) RowDivider()
+                    val checked = route.id == selected?.id
+                    val color = Color(route.color)
+                    val server = vpn.routeServers[route.id]
+                    val detail = when {
+                        route.id !in vpn.routeServers -> "Подключение…"
+                        server != null -> profiles.firstOrNull { it.id == server }?.name ?: "Через VPN"
+                        route.fallback == RouteFallback.DIRECT -> "Нет сервера · напрямую"
+                        else -> "Нет сервера · без интернета"
+                    }
+                    Row(
+                        Modifier.fillMaxWidth().selectable(checked, role = Role.RadioButton,
+                            onClick = { vm.setUpdateRoute(route.id) })
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Box(Modifier.size(36.dp).clip(RoundedCornerShape(10.dp)).background(color.copy(alpha = 0.14f)),
+                            contentAlignment = Alignment.Center) {
+                            val name = route.name.trim().ifEmpty { "?" }
+                            Text(name.substring(0, name.offsetByCodePoints(0, 1)).uppercase(),
+                                fontWeight = FontWeight.Bold, color = color, fontSize = T.t16)
+                        }
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(route.name, fontSize = T.t16, lineHeight = 20.sp)
+                            Text(detail, fontSize = T.t12, color = C.Muted)
+                        }
+                        RadioButton(selected = checked, onClick = null)
+                    }
+                }
+            }
+        }
+    }
+    val paused = routes && (selected == null || selected.id !in vpn.routeServers ||
+        (vpn.routeServers[selected.id] == null && selected.fallback == RouteFallback.BLOCK))
+    Text(
+        when {
+            routes && data.routes.isEmpty() -> "Обновления приостановлены. Создайте маршрут на вкладке «Режим»."
+            routes && selected == null -> "Проверка и скачивание приостановлены до выбора маршрута."
+            paused -> "Обновления приостановлены. Дождитесь подключения сервера или выберите другой маршрут."
+            routes -> "Проверка и скачивание следуют правилам маршрута. При выключенном VPN они идут напрямую."
+            else -> "Обновления проверяются при запуске приложения, а ставятся только по кнопке. Когда VPN выключен, скачиваются напрямую."
+        },
+        fontSize = T.t12, color = if (paused) C.Warn else C.Muted, modifier = Modifier.padding(horizontal = 4.dp),
+    )
+}
+
+@Composable
 private fun SettingsRow(
     icon: androidx.compose.ui.graphics.vector.ImageVector?,
     tone: IconTone,
     title: String,
     subtitle: String,
     badgeText: String? = null,
+    enabled: Boolean = true,
     badge: Boolean = false,
     trailing: (@Composable () -> Unit)? = null,
     onClick: () -> Unit,
 ) {
     Row(
-        Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick).heightIn(min = 60.dp)
+        Modifier.fillMaxWidth().clickable(enabled = enabled, role = Role.Button, onClick = onClick).heightIn(min = 60.dp)
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),

@@ -75,6 +75,7 @@ object XrayConfig {
         blockQuic: Boolean = false,
         routes: Routes? = null,
         targets: Map<String, String>,
+        routePorts: Map<String, Int> = emptyMap(),
     ): String = JSONObject().apply {
         put("log", JSONObject().apply {
             // «Обычный» уровень приложения: от ядра только предупреждения и ошибки.
@@ -96,13 +97,19 @@ object XrayConfig {
             // остаётся IP, а распознанный домен используется только для правил
             put("sniffing", sniffing().apply { if (routes != null) put("routeOnly", true) })
         }).apply {
-            if (localPort != null) put(JSONObject().apply {
-                put("tag", "app-local")
+            fun proxy(tag: String, port: Int) = put(JSONObject().apply {
+                put("tag", tag)
                 put("listen", "127.0.0.1")
-                put("port", localPort)
+                put("port", port)
                 put("protocol", "http")
                 put("settings", Net.inboundSettings().put("userLevel", 8))
             })
+            if (localPort != null) proxy("app-local", localPort)
+            // HTTP CONNECT сразу попадает в правило второй половины петли маршрута.
+            routePorts.forEach { (id, port) ->
+                require(routes != null && id in routes.uids)
+                proxy(VIA_PREFIX + routeTag(id), port)
+            }
         })
         put("outbounds", JSONArray().apply {
             // При ошибке маршрутизации Xray использует первый выход. Не допускаем чужой сервер.

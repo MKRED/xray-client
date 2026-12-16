@@ -29,6 +29,9 @@ object Net {
     @Volatile
     var proxyPort: Int? = null
 
+    @Volatile
+    var routePorts: Map<String, Int> = emptyMap()
+
     fun freePort(): Int = ServerSocket(0).use { it.localPort }
 
     /**
@@ -103,11 +106,13 @@ object Net {
         fun getHeaderField(name: String): String? = r.header(name)
     }
 
+    data class FixedPath(val port: Int?)
+
     class HttpError(val code: Int) : IOException("HTTP $code")
 
     /**
      * Выполнить запрос: сначала через VPN (если он включён), затем напрямую.
-     * [viaVpn] = false — только напрямую, мимо VPN (приложение исключено из VPN-интерфейса).
+     * [fixedPath] задаёт единственный путь без повторной попытки в обход прокси.
      * [onCall] получает запрос до отправки, чтобы его можно было прервать (отмена загрузки).
      * [block] получает открытое соединение с кодом 2xx.
      */
@@ -116,17 +121,22 @@ object Net {
         headers: Map<String, String> = emptyMap(),
         connectTimeout: Int = 15_000,
         readTimeout: Int = 20_000,
-        viaVpn: Boolean = true,
+        fixedPath: FixedPath? = null,
         onCall: (okhttp3.Call) -> Unit = {},
         block: (Resp) -> T,
     ): T {
         val routes = buildList {
-            if (viaVpn) proxyPort?.let { add("через VPN" to it) }
-            add(if (viaVpn || proxyPort == null) "напрямую" to null else "напрямую, мимо VPN" to null)
+            val port = if (fixedPath != null) fixedPath.port else proxyPort
+            if (port != null) add("через VPN" to port)
+            if (fixedPath == null || port == null) add("напрямую" to null)
         }
         var last: Exception? = null
         for ((name, port) in routes) {
-            val call = client(port, connectTimeout.toLong(), readTimeout.toLong()).newCall(get(url, port != null, headers))
+            val http = client(port, connectTimeout.toLong(), readTimeout.toLong())
+            // Новый CONNECT после смены сервера маршрута, без старой сессии из пула.
+            val transport = if (fixedPath != null && port != null) http.newBuilder()
+                .connectionPool(okhttp3.ConnectionPool(0, 1, TimeUnit.SECONDS)).build() else http
+            val call = transport.newCall(get(url, port != null, headers))
             onCall(call)
             try {
                 call.execute().use { resp ->

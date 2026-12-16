@@ -492,6 +492,10 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     }
 
     /** Не перезапускает ядро и не рвёт соединения: настройка читается при следующем запросе. */
+    fun setUpdateRoute(id: String) = AppStore.update { d ->
+        if (d.routes.any { it.id == id }) d.copy(updateRouteId = id) else d
+    }
+
     fun setUpdateViaVpn(on: Boolean) {
         AppLog.i("Settings", "Скачивать обновления через VPN: $on")
         AppStore.update { it.copy(updateViaVpn = on) }

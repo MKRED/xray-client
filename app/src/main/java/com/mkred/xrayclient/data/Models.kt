@@ -229,6 +229,7 @@ data class AppData(
     val bypassLan: Boolean = false,
     /** Скачивать обновления через VPN (текущий сервер). Выключено — напрямую, мимо VPN. */
     val updateViaVpn: Boolean = false,
+    val updateRouteId: String? = null,
     /** Блокировать QUIC (UDP 443): приложения переходят на TCP, видео через туннель идёт ровнее. */
     val blockQuic: Boolean = true,
     /** Когда базы ru-geoip/ru-geosite обновлялись из сети (0 — встроенные в APK). */

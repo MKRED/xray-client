@@ -149,7 +149,11 @@ object AppStore {
     }
 
     fun deleteRoute(id: String) = update { d ->
-        d.copy(routes = d.routes.filter { it.id != id }, restRouteId = d.restRouteId.takeIf { it != id })
+        d.copy(
+            routes = d.routes.filter { it.id != id },
+            restRouteId = d.restRouteId.takeUnless { it == id },
+            updateRouteId = d.updateRouteId.takeUnless { it == id },
+        )
     }
 
     fun setRestRoute(id: String?) = update { d -> d.copy(restRouteId = id?.takeIf { r -> d.routes.any { it.id == r } }) }
@@ -230,6 +234,7 @@ object AppStore {
         put("blockQuic", d.blockQuic)
         put("bypassLan", d.bypassLan)
         put("updateViaVpn", d.updateViaVpn)
+        d.updateRouteId?.let { put("updateRoute", it) }
         put("metric", d.metric.name)
         put("speedTestMb", d.speedTestMb)
         put("sweep", d.sweep)
@@ -292,6 +297,7 @@ object AppStore {
             blockQuic = o.optBoolean("blockQuic", true),
             bypassLan = o.optBoolean("bypassLan", false),
             updateViaVpn = o.optBoolean("updateViaVpn", false),
+            updateRouteId = o.optString("updateRoute").ifEmpty { null },
             metric = runCatching { Metric.valueOf(o.optString("metric")) }.getOrDefault(Metric.LATENCY),
             speedTestMb = o.optInt("speedTestMb", 5),
             sweep = o.optBoolean("sweep", false),
