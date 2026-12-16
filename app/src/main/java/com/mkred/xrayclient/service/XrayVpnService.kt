@@ -25,6 +25,7 @@ import com.mkred.xrayclient.core.QuickStart
 import com.mkred.xrayclient.core.ServerSelector
 import com.mkred.xrayclient.core.XrayConfig
 import com.mkred.xrayclient.core.XrayCore
+import com.mkred.xrayclient.data.AppData
 import com.mkred.xrayclient.data.AppRoute
 import com.mkred.xrayclient.data.AppStore
 import com.mkred.xrayclient.data.Profile
@@ -109,6 +110,7 @@ class XrayVpnService : VpnService() {
     /** Ядро запущено в режиме «Маршруты». */
     private var routing = false
     /** Сервер каждого маршрута по порядку маршрутов; null — рабочих нет, действует запасной вариант. */
+    private val routeHistory = RouteHistory()
     private val routeTargets = LinkedHashMap<String, Profile?>()
     /** Трафик по исходящим с прошлой сводки (маршруты): тег → (отправлено, получено). */
     private val tagTraffic = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, Long>>()
@@ -170,6 +172,7 @@ class XrayVpnService : VpnService() {
         AppLog.i(TAG, "Подключение: режим ${data.mode}, серверов ${AppStore.usable.value.size} из ${AppStore.profiles.value.size}")
         ServerSelector.reset()
         routeTargets.clear()
+        routeHistory.clear()
         val quick = QuickStart(data, AppStore.usable.value, NetworkState.isMobile())
         val profile: Profile?
         val reason: String
@@ -392,7 +395,11 @@ class XrayVpnService : VpnService() {
      * Запуск ядра со всеми рабочими серверами сразу; новые соединения идут на [p].
      * Дальше сервер меняется через [switchTo] без перезапуска.
      */
-    private fun startCore(p: Profile?): Boolean {
+    private fun startCore(
+        p: Profile?,
+        changes: List<ServerSelector.RouteChoice> = emptyList(),
+        cause: String? = null,
+    ): Boolean {
         val fd = tun?.fd ?: return false
         val c = controller ?: return false
         val d = AppStore.data.value
@@ -435,6 +442,7 @@ class XrayVpnService : VpnService() {
             Net.proxyPort = localPort
             AppLog.i(TAG, "Ядро запущено")
             markConnected(p)
+            recordRoutes(d, changes, cause)
             true
         } catch (e: Exception) {
             AppLog.e(TAG, "Ядро не запустилось: ${e.message}", e)
@@ -485,11 +493,16 @@ class XrayVpnService : VpnService() {
         route(AppStore.data.value.restRouteId)?.let { routeTargets[it.id] }
             ?: routeTargets.values.firstOrNull { it != null }
 
-    private fun applyRouteTargets(c: Core) {
+    private fun recordRoutes(data: AppData, changes: List<ServerSelector.RouteChoice>, cause: String?) {
+        if (!routing) return routeHistory.clear()
+        routeHistory.confirmed(data.routes, routeTargets, changes, cause).forEach(Stats::recordSwitch)
+    }
+
+    private fun applyRouteTargets(c: Core, data: AppData) {
         for (p in routeTargets.values.filterNotNull()) {
             if (!c.hasOutbound(XrayConfig.serverTag(p))) c.addOutbound(XrayConfig.serverOutbound(p))
         }
-        XrayConfig.routeTags(AppStore.data.value, routeTargets).forEach { (balancer, tag) ->
+        XrayConfig.routeTags(data, routeTargets).forEach { (balancer, tag) ->
             c.use(balancer, tag)
         }
     }
@@ -520,32 +533,27 @@ class XrayVpnService : VpnService() {
     }
 
     private fun applyChanges(changes: List<ServerSelector.RouteChoice>, cause: String?) {
-        val now = System.currentTimeMillis()
-        changes.forEach { ch ->
-            val from = routeTargets[ch.route.id]
-            routeTargets[ch.route.id] = ch.profile
-            Stats.recordSwitch(
-                SwitchEvent(
-                    now, from?.name, ch.profile?.name ?: "нет серверов",
-                    if (cause != null) SwitchKind.SETTINGS else ch.kind,
-                    "«${ch.route.name}» · " + listOfNotNull(cause, ch.reason).joinToString(" · "),
-                ),
-            )
-        }
-        // Настройки могли поменять запасной вариант или «Остальных» — цели применяем и без смены серверов
         if (changes.isEmpty() && cause == null) return
+        val data = AppStore.data.value
+        val previous = LinkedHashMap(routeTargets)
+        changes.forEach { routeTargets[it.route.id] = it.profile }
+        // Настройки могут изменить запасное действие и без смены сервера.
         val live = synchronized(coreLock) {
             val c = controller
-            c != null && c.isRunning && runCatching { applyRouteTargets(c) }
+            c != null && c.isRunning && runCatching { applyRouteTargets(c, data) }
                 .onFailure { AppLog.w(TAG, "Переключение маршрутов на ходу не удалось, перезапуск ядра: ${it.message}") }
                 .isSuccess
         }
         if (live) {
             if (changes.isNotEmpty()) AppLog.i(TAG, "Маршруты переключены без перезапуска ядра: ${routesSummary()}")
             markConnected(mainProfile())
+            recordRoutes(data, changes, cause)
         } else {
             stopCore()
-            startCore(mainProfile())
+            if (!startCore(mainProfile(), changes, cause)) {
+                routeTargets.clear()
+                routeTargets.putAll(previous)
+            }
         }
     }
 
@@ -556,14 +564,18 @@ class XrayVpnService : VpnService() {
      */
     private fun switchTo(p: Profile, kind: SwitchKind, reason: String) {
         AppLog.i(TAG, "Переключение: «${current?.name}» → «${p.name}» ($reason)")
-        Stats.recordSwitch(SwitchEvent(System.currentTimeMillis(), current?.name, p.name, kind, reason))
+        val from = current?.name
         if (switchLive(p)) {
             AppLog.i(TAG, "Переключено без перезапуска ядра, открытые соединения сохранены")
             markConnected(p)
-            return
+        } else {
+            stopCore()
+            if (!startCore(p)) {
+                VpnStateHolder.set { it.copy(message = "Не удалось переключиться на ${p.name}") }
+                return
+            }
         }
-        stopCore()
-        if (!startCore(p)) VpnStateHolder.set { it.copy(message = "Не удалось переключиться на ${p.name}") }
+        Stats.recordSwitch(SwitchEvent(System.currentTimeMillis(), from, p.name, kind, reason))
     }
 
     private fun switchLive(p: Profile): Boolean = synchronized(coreLock) {

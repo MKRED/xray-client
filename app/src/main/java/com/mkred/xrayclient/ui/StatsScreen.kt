@@ -38,6 +38,7 @@ import com.mkred.xrayclient.data.AppStore
 import com.mkred.xrayclient.data.RouteFallback
 import com.mkred.xrayclient.data.SelectionMode
 import com.mkred.xrayclient.data.Stats
+import com.mkred.xrayclient.data.SwitchEvent
 import com.mkred.xrayclient.data.SwitchKind
 import com.mkred.xrayclient.data.Traffic
 import com.mkred.xrayclient.service.VpnState
@@ -246,20 +247,24 @@ fun StatsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
 
         // ---- переключения ----
         Panel(Modifier.tvFocusable()) {
-            CardHeader("Переключения", if (switches.isNotEmpty()) "всего ${switches.size}" else null)
+            CardHeader("Переключения", when (switches.size) {
+                0 -> null
+                Stats.SWITCH_EVENTS -> "Последние ${switches.size}"
+                else -> "всего ${switches.size}"
+            })
             if (switches.isEmpty()) Text("Пока не было.", fontSize = T.t13, color = C.Muted)
             (if (showAllSwitches) switches else switches.take(5)).forEach { e ->
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(formatTime(e.ts), fontSize = T.t12, color = C.Muted, modifier = Modifier.width(48.dp).padding(top = 2.dp))
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(
-                            when (e.kind) {
-                                SwitchKind.CONNECT -> "Подключение · ${e.to}"
-                                SwitchKind.NETWORK -> e.to
-                                else -> "${e.from ?: "—"} → ${e.to}"
-                            },
-                            fontSize = T.t13,
-                        )
+                    Text(
+                        formatTime(e.ts), fontSize = T.t12, lineHeight = T.t16, color = C.Muted,
+                        modifier = Modifier.width(48.dp).alignByBaseline(),
+                    )
+                    Column(Modifier.weight(1f).alignByBaseline(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        val entry = remember(e) { e.displayText() }
+                        entry.heading?.let {
+                            Text(it, fontSize = T.t13, fontWeight = FontWeight.SemiBold, lineHeight = T.t16)
+                        }
+                        Text(entry.title, fontSize = T.t13)
                         val (bg, fg) = when (e.kind) {
                             SwitchKind.FAIL, SwitchKind.SLOW, SwitchKind.FREEZE -> Color(0xFF3A2020) to C.Error
                             SwitchKind.NETWORK -> Color(0xFF2A2418) to C.Warn
@@ -267,8 +272,11 @@ fun StatsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
                             else -> C.Chip to Color(0xFFB9C3D4)
                         }
                         Text(
-                            e.reason, fontSize = T.t11, color = fg,
-                            modifier = Modifier.clip(RoundedCornerShape(50)).background(bg).padding(horizontal = 8.dp, vertical = 2.dp),
+                            entry.details.replaceFirstChar { it.uppercase() },
+                            fontSize = T.t11, lineHeight = T.t16, color = fg,
+                            modifier = Modifier
+                                .background(bg, RoundedCornerShape(8.dp))
+                                .padding(horizontal = 8.dp, vertical = 6.dp),
                         )
                     }
                 }
@@ -428,4 +436,31 @@ private fun RoutePings(data: AppData, vpn: VpnState, pings: Map<String, List<com
         failures = pts.indices.filter { pts[it].delay <= 0 },
         modifier = Modifier.fillMaxWidth().height(80.dp),
     )
+}
+
+// В истории маршруты сохранены одной строкой. Запятые встречаются и в именах серверов.
+private val routeSeparator = Regex("(?<=[»)]), (?=«[^»]+» → )")
+
+internal data class SwitchText(val title: String, val details: String, val heading: String? = null)
+
+private val legacyRoute = Regex("^«(.+?)» · (.+)$")
+
+internal fun SwitchEvent.displayText(): SwitchText {
+    // Для подключения с маршрутами поле to содержит лишь один из серверов.
+    val prefix = "режим «Маршруты» · "
+    if (kind == SwitchKind.CONNECT && reason.startsWith(prefix)) {
+        val routes = reason.removePrefix(prefix).replace(routeSeparator, "\n")
+        return SwitchText("Подключение · Маршруты", routes)
+    }
+    if (kind == SwitchKind.NETWORK) return SwitchText(to, reason, "Проверка без переключения")
+    // Старые записи содержат имя маршрута в причине, но не сохраняют запасное действие.
+    val legacy = if (routeName == null) legacyRoute.matchEntire(reason) else null
+    val route = routeName ?: legacy?.groupValues?.get(1)
+    if (route != null) {
+        val destination = if (legacy != null && to == "нет серверов") "Нет серверов" else to
+        val details = legacy?.groupValues?.get(2) ?: reason
+        return SwitchText("${from ?: "Нет серверов"} → $destination", details, "Маршрут «$route»")
+    }
+    val title = if (kind == SwitchKind.CONNECT) "Подключение · $to" else "${from ?: "—"} → $to"
+    return SwitchText(title, reason)
 }

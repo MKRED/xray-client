@@ -39,7 +39,14 @@ enum class SwitchKind {
     NETWORK,
 }
 
-data class SwitchEvent(val ts: Long, val from: String?, val to: String, val kind: SwitchKind, val reason: String)
+data class SwitchEvent(
+    val ts: Long,
+    val from: String?,
+    val to: String,
+    val kind: SwitchKind,
+    val reason: String,
+    val routeName: String? = null,
+)
 
 data class Traffic(val down: Long = 0, val up: Long = 0) {
     operator fun plus(o: Traffic) = Traffic(down + o.down, up + o.up)
@@ -55,7 +62,7 @@ object Stats {
     private const val PING_POINTS = 120
     private const val BUCKET_DAYS = 7
     private const val TRAFFIC_DAYS = 62
-    private const val SWITCH_EVENTS = 100
+    internal const val SWITCH_EVENTS = 100
 
     private lateinit var file: File
     private val lock = Any()
@@ -244,7 +251,8 @@ object Stats {
 
     fun recordSwitch(e: SwitchEvent) {
         synchronized(lock) { _switches.value = (listOf(e) + _switches.value).take(SWITCH_EVENTS) }
-        AppLog.i("Stats", "Переключение: ${e.from ?: "—"} → ${e.to} (${e.reason})")
+        val label = e.routeName?.let { "Маршрут «$it»" } ?: "Переключение"
+        AppLog.i("Stats", "$label: ${e.from ?: "—"} → ${e.to} (${e.reason})")
         save()
     }
 
@@ -290,7 +298,7 @@ object Stats {
         put("switches", JSONArray().apply {
             _switches.value.forEach {
                 put(JSONObject().put("ts", it.ts).put("from", it.from ?: "").put("to", it.to)
-                    .put("kind", it.kind.name).put("reason", it.reason))
+                    .put("kind", it.kind.name).put("reason", it.reason).put("routeName", it.routeName))
             }
         })
     }
@@ -332,7 +340,7 @@ object Stats {
                 SwitchEvent(
                     x.getLong("ts"), x.optString("from").ifEmpty { null }, x.getString("to"),
                     runCatching { SwitchKind.valueOf(x.getString("kind")) }.getOrDefault(SwitchKind.SETTINGS),
-                    x.optString("reason"),
+                    x.optString("reason"), x.optString("routeName").ifEmpty { null },
                 )
             }
         }
