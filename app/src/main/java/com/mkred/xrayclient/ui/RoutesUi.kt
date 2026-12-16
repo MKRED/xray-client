@@ -456,6 +456,7 @@ private fun RouteEditorDialog(vm: MainViewModel, routeId: String, onClose: () ->
                 itemsIndexed(r.blocks, key = { _, b -> b.id }) { i, b ->
                     val cands = Blocks.candidates(b, data, usable)
                     val active = i == activeIdx
+                    val canReorder = r.blocks.size > 1
                     Row(
                         Modifier
                             .zIndex(if (moved?.first == b.id) 1f else 0f)
@@ -465,7 +466,7 @@ private fun RouteEditorDialog(vm: MainViewModel, routeId: String, onClose: () ->
                             .clip(RoundedCornerShape(14.dp))
                             .background(if (active) C.AccentBg else C.Surface)
                             .clickable(role = Role.Button) { editing = b to false }
-                            .padding(start = 12.dp, top = 8.dp, bottom = 8.dp, end = 2.dp),
+                            .padding(start = 12.dp, top = 8.dp, bottom = 8.dp, end = if (canReorder) 2.dp else 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
@@ -480,14 +481,16 @@ private fun RouteEditorDialog(vm: MainViewModel, routeId: String, onClose: () ->
                             // Одна строка при любом состоянии, как у блоков «Приоритета»: высота одинаковая
                             RouteBlockFoot(b, cands, delays, if (active) vpn.routeServers[r.id] else null)
                         }
-                        IconButton(
-                            onClick = { moveBlock(b.id, -1) },
-                            enabled = i > 0, modifier = Modifier.size(36.dp),
-                        ) { Icon(Icons.Up, contentDescription = "Выше", tint = if (i > 0) C.Muted else C.Border, modifier = Modifier.size(18.dp)) }
-                        IconButton(
-                            onClick = { moveBlock(b.id, 1) },
-                            enabled = i < r.blocks.lastIndex, modifier = Modifier.size(36.dp),
-                        ) { Icon(Icons.Down, contentDescription = "Ниже", tint = if (i < r.blocks.lastIndex) C.Muted else C.Border, modifier = Modifier.size(18.dp)) }
+                        if (canReorder) {
+                            IconButton(
+                                onClick = { moveBlock(b.id, -1) },
+                                enabled = i > 0, modifier = Modifier.size(36.dp),
+                            ) { Icon(Icons.Up, contentDescription = "Выше", tint = if (i > 0) C.Muted else C.Border, modifier = Modifier.size(18.dp)) }
+                            IconButton(
+                                onClick = { moveBlock(b.id, 1) },
+                                enabled = i < r.blocks.lastIndex, modifier = Modifier.size(36.dp),
+                            ) { Icon(Icons.Down, contentDescription = "Ниже", tint = if (i < r.blocks.lastIndex) C.Muted else C.Border, modifier = Modifier.size(18.dp)) }
+                        }
                     }
                 }
                 }

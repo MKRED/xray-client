@@ -267,7 +267,7 @@ private fun BlockCard(
                     color = if (status == BlockStatus.NO_WORKING || status == BlockStatus.SKIPPED) C.Muted else C.Text,
                 )
             }
-            if (!Blocks.isAny(block)) {
+            if (canUp || canDown) {
                 IconButton(onClick = onUp, enabled = canUp, modifier = Modifier.size(36.dp)) {
                     Icon(Icons.Up, contentDescription = "Выше", tint = if (canUp) C.Muted else C.Border, modifier = Modifier.size(18.dp))
                 }
