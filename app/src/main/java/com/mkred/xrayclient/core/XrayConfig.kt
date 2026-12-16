@@ -1,5 +1,7 @@
 package com.mkred.xrayclient.core
 
+import com.mkred.xrayclient.data.AppData
+import com.mkred.xrayclient.data.RouteFallback
 import com.mkred.xrayclient.data.Profile
 import com.mkred.xrayclient.data.Protocol
 import org.json.JSONArray
@@ -14,6 +16,21 @@ object XrayConfig {
     const val BALANCER = "proxy"
     private const val SERVER_PREFIX = "s-"
     private const val ROUTE_PREFIX = "r-"
+
+    /** Одинаковые цели до открытия TUN в ядре и при последующих переключениях. */
+    fun routeTags(data: AppData, selected: Map<String, Profile?>): Map<String, String> = buildMap {
+        val rest = data.routes.firstOrNull { it.id == data.restRouteId }
+        for (route in data.routes) {
+            val fallback = if (route.fallback == RouteFallback.DIRECT) "direct" else "block"
+            put(routeTag(route.id), selected[route.id]?.let(::serverTag) ?: fallback)
+        }
+        // При прямом обходе остальных в TUN попадают только приложения маршрутов.
+        val other = rest ?: data.routes.firstOrNull { it.apps.isNotEmpty() }
+        put(REST, other?.let { getValue(routeTag(it.id)) } ?: "direct")
+        // Локальный прокси самого приложения.
+        val main = rest?.takeIf { selected[it.id] != null } ?: data.routes.firstOrNull { selected[it.id] != null }
+        put(BALANCER, main?.let { getValue(routeTag(it.id)) } ?: "direct")
+    }
 
     /** Тег балансировщика маршрута: его цель — сервер маршрута, «block» или «direct». */
     fun routeTag(routeId: String) = ROUTE_PREFIX + routeId
@@ -57,6 +74,7 @@ object XrayConfig {
         bypassRu: Boolean = false,
         blockQuic: Boolean = false,
         routes: Routes? = null,
+        targets: Map<String, String>,
     ): String = JSONObject().apply {
         put("log", JSONObject().apply {
             // «Обычный» уровень приложения: от ядра только предупреждения и ошибки.
@@ -87,9 +105,10 @@ object XrayConfig {
             })
         })
         put("outbounds", JSONArray().apply {
+            // При ошибке маршрутизации Xray использует первый выход. Не допускаем чужой сервер.
+            put(JSONObject().put("tag", "block").put("protocol", "blackhole"))
             servers.distinctBy { serverTag(it) }.forEach { put(outbound(it, serverTag(it))) }
             put(JSONObject().put("tag", "direct").put("protocol", "freedom"))
-            put(JSONObject().put("tag", "block").put("protocol", "blackhole"))
             // Маршруты: TCP идёт к балансировщику через петлю, где домен снова распознаётся —
             // уже с заменой адреса. Так сервер получает имя сайта и сам выбирает IPv4 или IPv6,
             // как в остальных режимах, а не IPv6-адрес, который может быть ему недоступен.
@@ -104,7 +123,7 @@ object XrayConfig {
                 })
             }
         })
-        put("routing", routing(bypassRu, blockQuic, routes))
+        put("routing", routing(bypassRu, blockQuic, routes, targets))
         // Счётчики трафика по исходящим — для статистики
         put("stats", JSONObject())
         put("policy", JSONObject().apply {
@@ -122,14 +141,14 @@ object XrayConfig {
      * Раздел routing: балансировщики и правила. Тот же раздел отдаётся работающему ядру,
      * когда меняются QUIC или обход РФ: правила заменяются на ходу, без перезапуска.
      */
-    fun routing(bypassRu: Boolean, blockQuic: Boolean, routes: Routes?): JSONObject = JSONObject().apply {
+    fun routing(bypassRu: Boolean, blockQuic: Boolean, routes: Routes?, targets: Map<String, String>): JSONObject = JSONObject().apply {
         // Для правил по IP домен нужно разрешить; без обхода РФ это не требуется
         put("domainStrategy", if (bypassRu) "IPIfNonMatch" else "AsIs")
         put("balancers", JSONArray().apply {
             (listOf(BALANCER) + routeBalancers(routes)).forEach { tag ->
                 put(JSONObject().apply {
                     put("tag", tag)
-                    put("selector", JSONArray(listOf(SERVER_PREFIX)))
+                    put("selector", JSONArray(listOf(targets.getValue(tag))))
                 })
             }
         })

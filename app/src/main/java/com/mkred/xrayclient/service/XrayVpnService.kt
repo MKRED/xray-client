@@ -17,9 +17,11 @@ import androidx.core.content.ContextCompat
 import com.mkred.xrayclient.R
 import com.mkred.xrayclient.core.AppUids
 import com.mkred.xrayclient.core.AutoCheck
+import com.mkred.xrayclient.core.Blocks
 import com.mkred.xrayclient.core.LocalNet
 import com.mkred.xrayclient.core.Net
 import com.mkred.xrayclient.core.NetworkState
+import com.mkred.xrayclient.core.QuickStart
 import com.mkred.xrayclient.core.ServerSelector
 import com.mkred.xrayclient.core.XrayConfig
 import com.mkred.xrayclient.core.XrayCore
@@ -168,6 +170,7 @@ class XrayVpnService : VpnService() {
         AppLog.i(TAG, "Подключение: режим ${data.mode}, серверов ${AppStore.usable.value.size} из ${AppStore.profiles.value.size}")
         ServerSelector.reset()
         routeTargets.clear()
+        val quick = QuickStart(data, AppStore.usable.value, NetworkState.isMobile())
         val profile: Profile?
         val reason: String
         if (data.mode == SelectionMode.ROUTES) {
@@ -176,20 +179,19 @@ class XrayVpnService : VpnService() {
                 data.routes.isEmpty() -> { fail("Добавьте маршрут на вкладке «Режим»"); return@withLock }
                 AppStore.usable.value.isEmpty() -> { fail("Нет серверов — добавьте подписку"); return@withLock }
             }
-            VpnStateHolder.set { it.copy(message = "Проверка серверов маршрутов…") }
-            refreshRoutes()
+            routeTargets.putAll(quick.routes())
             profile = mainProfile()
             reason = routesSummary()
         } else {
-            val choice = ServerSelector.pick(null)
-            profile = choice?.profile
+            profile = quick.single()
             if (profile == null) {
                 fail("Нет серверов — добавьте подписку")
                 return@withLock
             }
-            reason = choice.reason
+            reason = if (data.mode == SelectionMode.MANUAL) "ручной выбор" else "быстрый старт"
         }
 
+        AppLog.i(TAG, "Начальный выбор: $reason")
         val iface = runCatching { establish() }
             .onFailure { AppLog.e(TAG, "establish()", it) }
             .getOrNull() ?: run {
@@ -335,7 +337,9 @@ class XrayVpnService : VpnService() {
         if (!c.isRunning) return false
         val d = AppStore.data.value
         val plan = if (routing) XrayConfig.Routes(d.routes.associate { r -> r.id to AppUids.uids(this, r.apps) }) else null
-        runCatching { c.setRouting(XrayConfig.routing(d.bypassRu, d.blockQuic, plan).toString()) }
+        val targets = if (routing) XrayConfig.routeTags(d, routeTargets)
+            else mapOf(XrayConfig.BALANCER to XrayConfig.serverTag(current ?: return false))
+        runCatching { c.setRouting(XrayConfig.routing(d.bypassRu, d.blockQuic, plan, targets).toString()) }
             .onSuccess { AppLog.i(TAG, "Правила изменены без перезапуска ядра, открытые соединения сохранены") }
             .onFailure { AppLog.w(TAG, "Правила на ходу не применились (${it.message}), перезапуск ядра") }
             .isSuccess
@@ -402,19 +406,21 @@ class XrayVpnService : VpnService() {
             val plan = if (routes) XrayConfig.Routes(
                 d.routes.associate { r -> r.id to AppUids.uids(this, r.apps) },
             ) else null
+            val targets = if (routes) XrayConfig.routeTags(d, routeTargets)
+                else mapOf(XrayConfig.BALANCER to XrayConfig.serverTag(p!!))
             if (routes) AppUids.attach(this) else AppUids.detach()
             synchronized(coreLock) {
-                fun start(list: List<Profile>) = c.start(XrayConfig.forVpn(list, d.logLevel, localPort, d.bypassRu, d.blockQuic, plan), fd)
+                fun start(list: List<Profile>) = c.start(XrayConfig.forVpn(list, d.logLevel, localPort, d.bypassRu, d.blockQuic, plan, targets), fd)
                 try {
                     start(servers)
                 } catch (e: Exception) {
                     // Один сервер с параметрами, которые ядро не принимает, не должен мешать подключиться
                     AppLog.w(TAG, "Ядро не приняло список серверов (${e.message}), запуск только с выбранными")
-                    start(chosen.ifEmpty { listOfNotNull(AppStore.usable.value.firstOrNull()) })
+                    start(chosen)
                 }
                 routing = routes
                 try {
-                    if (routes) applyRouteTargets(c) else c.use(XrayConfig.BALANCER, XrayConfig.serverTag(p!!))
+                    targets.forEach { (balancer, tag) -> c.use(balancer, tag) }
                 } catch (e: Exception) {
                     runCatching { c.stop() }
                     throw e
@@ -473,29 +479,13 @@ class XrayVpnService : VpnService() {
         route(AppStore.data.value.restRouteId)?.let { routeTargets[it.id] }
             ?: routeTargets.values.firstOrNull { it != null }
 
-    /** Куда идут приложения маршрута: его сервер или запасной вариант. */
-    private fun targetTag(c: Core, r: AppRoute): String {
-        val p = routeTargets[r.id] ?: return if (r.fallback == RouteFallback.DIRECT) "direct" else "block"
-        val tag = XrayConfig.serverTag(p)
-        if (!c.hasOutbound(tag)) c.addOutbound(XrayConfig.serverOutbound(p))
-        return tag
-    }
-
-    /** Цели всех балансировщиков маршрутов. Вызывать под [coreLock]. */
     private fun applyRouteTargets(c: Core) {
-        val d = AppStore.data.value
-        d.routes.forEach { r -> c.use(XrayConfig.routeTag(r.id), targetTag(c, r)) }
-        val rest = route(d.restRouteId)
-        // Остальные: как их маршрут. Если они напрямую, в туннеле только приложения маршрутов,
-        // и неопознанное соединение — тоже чьё-то из них: ведём его как первый маршрут с приложениями.
-        val restTag = when {
-            rest != null -> targetTag(c, rest)
-            else -> d.routes.firstOrNull { it.apps.isNotEmpty() }?.let { targetTag(c, it) } ?: "direct"
+        for (p in routeTargets.values.filterNotNull()) {
+            if (!c.hasOutbound(XrayConfig.serverTag(p))) c.addOutbound(XrayConfig.serverOutbound(p))
         }
-        c.use(XrayConfig.REST, restTag)
-        // Запросы самого приложения — через любой работающий сервер, без него — напрямую
-        val main = rest?.takeIf { routeTargets[it.id] != null } ?: d.routes.firstOrNull { routeTargets[it.id] != null }
-        c.use(XrayConfig.BALANCER, main?.let { targetTag(c, it) } ?: "direct")
+        XrayConfig.routeTags(AppStore.data.value, routeTargets).forEach { (balancer, tag) ->
+            c.use(balancer, tag)
+        }
     }
 
     /** «сервер ↑отправлено ↓получено» с прошлой сводки; null — трафика не было. */
@@ -520,6 +510,10 @@ class XrayVpnService : VpnService() {
             return
         }
         val changes = ServerSelector.pickRoutes(HashMap(routeTargets), immediate = cause != null)
+        applyChanges(changes, cause)
+    }
+
+    private fun applyChanges(changes: List<ServerSelector.RouteChoice>, cause: String?) {
         val now = System.currentTimeMillis()
         changes.forEach { ch ->
             val from = routeTargets[ch.route.id]
@@ -775,6 +769,41 @@ class XrayVpnService : VpnService() {
         screenReceiver = null
     }
 
+    /** Сетевые замеры вне lock: пользователь может сразу сменить сервер или режим.
+     * Перед переключением проверяем, что выбор ещё актуален для этой сессии.
+     */
+    private suspend fun verifyStart() {
+        val data = AppStore.data.value
+        if (data.mode == SelectionMode.MANUAL) return
+        val mobile = NetworkState.isMobile()
+        val initial = VpnStateHolder.state.value
+        val delays = HashMap<String, Long>()
+        val reason = "проверка после быстрого старта"
+        val changes = data.routes.takeIf { data.mode == SelectionMode.ROUTES }.orEmpty().map { route ->
+            val p = ServerSelector.verifyStart(route.blocks, delays)
+            ServerSelector.RouteChoice(route, p, if (p == null) SwitchKind.FAIL else SwitchKind.FASTER, reason)
+        }
+        val best = when (data.mode) {
+            SelectionMode.FASTEST -> ServerSelector.verifyStart(listOf(Blocks.ANY), delays)
+            SelectionMode.PRIORITY -> ServerSelector.verifyStart(Blocks.withAny(data), delays)
+            else -> null
+        }
+        lock.withLock {
+            val live = VpnStateHolder.state.value
+            if (tun == null || live.connectedAt != initial.connectedAt || live.profileId != initial.profileId ||
+                live.routeServers != initial.routeServers || modeChanged()) return
+            if (data !== AppStore.data.value || mobile != NetworkState.isMobile()) {
+                AppLog.i(TAG, "Настройки или сеть изменились, пропускаю устаревший результат")
+                return
+            }
+            if (routing) {
+                applyChanges(changes.filter { it.profile != routeTargets[it.route.id] }, null)
+            } else if (best != null && best != current) {
+                switchTo(best, SwitchKind.FASTER, reason)
+            }
+        }
+    }
+
     private fun startMonitor() {
         startNotifier()
         startTraffic()
@@ -784,6 +813,12 @@ class XrayVpnService : VpnService() {
         com.mkred.xrayclient.core.SpeedSweep.start(scope)
         monitor?.cancel()
         monitor = scope.launch {
+            // Первый проход без порога переключения: стартовая цель была предварительной.
+            if (AppStore.data.value.mode != SelectionMode.MANUAL) {
+                runCatching { verifyStart() }.onFailure {
+                    if (isActive) AppLog.w(TAG, "Проверка после быстрого старта: ${it.message}")
+                }
+            }
             // Пинг всех серверов — TLS-рукопожатие с каждым (через ядро VPN), поэтому часто
             // проверяем только текущий, а все — реже. Упавший текущий — сразу полная проверка.
             var lastFull = System.currentTimeMillis()

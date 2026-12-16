@@ -217,6 +217,12 @@ object ServerSelector {
         return Prio(true, choice)
     }
 
+    /** Первый фоновый проход не меняет счётчики обычного мониторинга.
+     * Даже в режиме «Самый быстрый» не подставляем первый сервер при полном отказе.
+     */
+    suspend fun verifyStart(blocks: List<PriorityBlock>, delays: HashMap<String, Long>): Profile? =
+        prioritize(blocks, UpState(), null, true, delays).choice?.profile
+
     // ---- маршруты ----
 
     /**
