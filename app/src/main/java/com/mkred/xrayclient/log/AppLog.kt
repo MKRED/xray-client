@@ -63,6 +63,12 @@ object AppLog {
     fun w(tag: String, msg: String, t: Throwable? = null) { Log.w(PREFIX + tag, msg, t) }
     fun e(tag: String, msg: String, t: Throwable? = null) { Log.e(PREFIX + tag, msg, t) }
 
+    // После onReceive процесс может завершиться раньше, чем сборщик прочитает logcat.
+    fun install(message: String, failed: Boolean = false) {
+        val level = if (failed) "W" else "I"
+        appendRaw("${stamp()} $level ${PREFIX}Update: $message")
+    }
+
     // ---- сборщик logcat ----
 
     private fun startCollector() = thread(name = "log-collector", isDaemon = true) {

@@ -2,9 +2,10 @@ package com.mkred.xrayclient.update
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageInstaller
+import android.os.Build
 import android.net.Uri
 import android.provider.Settings
-import androidx.core.content.FileProvider
 import com.mkred.xrayclient.BuildConfig
 import com.mkred.xrayclient.core.Net
 import com.mkred.xrayclient.data.AppStore
@@ -14,6 +15,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
+import java.io.InputStream
+import java.io.OutputStream
 
 /**
  * Обновление из GitHub Releases. CI на каждую сборку публикует релиз
@@ -98,57 +101,99 @@ object Updater {
             val my = generation.incrementAndGet()
             download?.cancel()
             val cancelled = { generation.get() != my }
-            val dir = File(context.cacheDir, "updates").apply { mkdirs() }
-            dir.listFiles()?.forEach { it.delete() }
-            val file = File(dir, "update-$my.apk")
+            var stage = "Доступ к установке"
             runCatching {
+                checkPermission(context)
+                // Удаляем APK, оставшиеся от старого установщика.
+                File(context.cacheDir, "updates").listFiles()?.filter { it.name.endsWith(".apk") }?.forEach { it.delete() }
+                val installer = context.packageManager.packageInstaller
+                // Если процесс был завершён во время загрузки, освобождаем незавершённую сессию.
+                // Не трогаем активные сессии и уже переданные Android на подтверждение.
+                runCatching {
+                    installer.mySessions.filter {
+                        it.appPackageName == context.packageName && !it.isActive && !it.isSealed
+                    }.forEach { installer.abandonSession(it.sessionId) }
+                }.onFailure { AppLog.w("Update", "Очистка сессий: ${updateError(it)}") }
+                stage = "Загрузка"
                 val path = path()
-                AppLog.i("Update", "Скачиваю ${release.tag} " + if (path.port == null) "напрямую" else "через VPN")
+                val route = if (path.port == null) "напрямую" else "через VPN"
+                AppLog.i("Update", "Скачиваю ${release.tag} $route · ${context.freeSpace()}")
                 Net.request(release.apkUrl, readTimeout = 30_000, fixedPath = path, onCall = { c ->
                     download = c
                     if (cancelled()) c.cancel()
                 }) { conn ->
                     val total = conn.contentLengthLong
                     onProgress(Progress(0, total))
-                    var lastReport = 0L
-                    conn.inputStream.use { input ->
-                        file.outputStream().use { out ->
-                            val buf = ByteArray(64 * 1024)
-                            var done = 0L
-                            while (true) {
-                                if (cancelled()) throw Cancelled()
-                                val n = input.read(buf)
-                                if (n < 0) break
-                                out.write(buf, 0, n)
-                                done += n
-                                // Не чаще чем раз в 256 КБ, чтобы не дёргать интерфейс
-                                if (done - lastReport >= 256 * 1024) {
-                                    lastReport = done
-                                    onProgress(Progress(done, total))
-                                }
-                            }
+                    if (cancelled()) throw Cancelled()
+                    stage = "Подготовка установки"
+                    val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
+                        setAppPackageName(context.packageName)
+                        if (total > 0) setSize(total)
+                        if (Build.VERSION.SDK_INT >= 31) {
+                            setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_REQUIRED)
                         }
                     }
+                    val id = installer.createSession(params)
+                    var committed = false
+                    try {
+                        installer.openSession(id).use { session ->
+                            stage = "Запись APK в сессию $id"
+                            val size = session.openWrite("base.apk", 0, total).use { out ->
+                                val written = copyApk(conn.inputStream, out, total, cancelled, onProgress)
+                                session.fsync(out)
+                                written
+                            }
+                            if (cancelled()) throw Cancelled()
+                            onProgress(Progress(size, size))
+                            stage = "Передача установщику, сессия $id"
+                            val callback = InstallReceiver.callback(context, id, release.versionCode)
+                            AppLog.install("Скачан ${release.tag}: $size байт · сессия $id · ${context.freeSpace()}")
+                            if (cancelled()) throw Cancelled()
+                            session.commit(callback.intentSender)
+                            committed = true
+                        }
+                    } finally {
+                        if (!committed) runCatching { installer.abandonSession(id) }
+                    }
                 }
-                if (cancelled()) throw Cancelled()
-                onProgress(Progress(file.length(), file.length()))
-                AppLog.i("Update", "Скачан ${release.tag}: ${file.length()} байт")
-                withContext(Dispatchers.Main) { install(context, file) }
             }.recoverCatching { e ->
-                // Отмена из-за cancel() приходит как IOException «Canceled»
                 if (cancelled()) throw Cancelled() else throw e
             }.onFailure {
-                if (!cancelled()) download = null
                 if (it is Cancelled) {
-                    file.delete()
                     AppLog.i("Update", "Скачивание ${release.tag} отменено")
                 } else {
-                    AppLog.w("Update", "Обновление: ${it.message}")
+                    AppLog.install("${release.tag} · $stage · ${updateError(it)} · ${context.freeSpace()}", failed = true)
                 }
-            }.onSuccess { if (!cancelled()) download = null }
+            }.also { if (!cancelled()) download = null }
         }
 
-    private fun install(context: Context, file: File) {
+    /** Пишем сразу в установщик, чтобы на ТВ не требовалось место для второй копии APK. */
+    internal fun copyApk(
+        input: InputStream,
+        out: OutputStream,
+        total: Long,
+        cancelled: () -> Boolean,
+        onProgress: (Progress) -> Unit,
+    ): Long {
+        var done = 0L
+        var lastReport = 0L
+        val buf = ByteArray(64 * 1024)
+        while (true) {
+            if (cancelled()) throw Cancelled()
+            val n = input.read(buf)
+            if (n < 0) break
+            out.write(buf, 0, n)
+            done += n
+            if (done - lastReport >= 256 * 1024) {
+                lastReport = done
+                onProgress(Progress(done, total))
+            }
+        }
+        check(done > 0 && (total < 0 || done == total)) { "Неверный размер APK: получено $done из $total байт" }
+        return done
+    }
+
+    private fun checkPermission(context: Context) {
         if (!context.packageManager.canRequestPackageInstalls()) {
             // Один раз нужно разрешить установку из этого приложения
             context.startActivity(
@@ -157,11 +202,5 @@ object Updater {
             )
             error("Разрешите установку обновлений и нажмите «Обновить» ещё раз")
         }
-        val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", file)
-        context.startActivity(
-            Intent(Intent.ACTION_VIEW)
-                .setDataAndType(uri, "application/vnd.android.package-archive")
-                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK),
-        )
     }
 }
