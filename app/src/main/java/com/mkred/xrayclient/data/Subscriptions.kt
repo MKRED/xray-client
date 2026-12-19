@@ -3,7 +3,10 @@ package com.mkred.xrayclient.data
 import com.mkred.xrayclient.core.LinkParser
 import com.mkred.xrayclient.core.Net
 import com.mkred.xrayclient.log.AppLog
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import java.net.URL
 import java.util.UUID
@@ -11,78 +14,128 @@ import java.util.UUID
 object Subscriptions {
     private const val TAG = "Subs"
 
-    /** Добавить подписку и сразу скачать серверы. */
-    suspend fun add(url: String, name: String?): Result<Int> {
+    // Номер запроса и данные подписки меняем под той же блокировкой, что и AppStore.update.
+    // Загрузка и разбор ответа идут без блокировки.
+    private data class Request(val sub: Subscription, val number: Long)
+    private data class Response(val profiles: List<StoredProfile>, val info: SubscriptionInfo?)
+    private var refreshSeq = 0L
+    private val refreshing = mutableMapOf<String, Long>()
+    private val _busy = MutableStateFlow(false)
+    val busy = _busy.asStateFlow()
+
+    private fun startLocked(sub: Subscription): Request {
+        val request = Request(sub, ++refreshSeq)
+        refreshing[sub.id] = request.number
+        _busy.value = true
+        return request
+    }
+
+    /** Добавить подписку и сразу скачать серверы. Устаревший запрос возвращает null. */
+    suspend fun add(url: String, name: String?): Result<Int>? {
         val sub = Subscription(
             id = UUID.randomUUID().toString().take(8),
             name = name?.takeIf { it.isNotBlank() } ?: (runCatching { URL(url).host }.getOrNull() ?: "Подписка"),
             url = url.trim(),
         )
-        AppStore.update { it.copy(subscriptions = it.subscriptions + sub) }
-        return refresh(sub.id)
+        val request = synchronized(AppStore) {
+            AppStore.update { it.copy(subscriptions = it.subscriptions + sub) }
+            startLocked(sub)
+        }
+        return refresh(request)
     }
 
     /**
      * Изменить название и ссылку подписки. id остаётся прежним, поэтому блоки приоритетов,
      * маршруты и исключения по словам продолжают на неё ссылаться. Если ссылка поменялась,
      * серверы сразу скачиваются по новой; при ошибке старые серверы остаются.
-     * Возвращает null, если ссылка не менялась.
+     * Возвращает null, если ссылка не менялась или запрос устарел.
      */
     suspend fun edit(id: String, name: String, url: String): Result<Int>? {
-        val old = AppStore.data.value.subscriptions.firstOrNull { it.id == id } ?: return null
         val newUrl = url.trim()
-        val urlChanged = newUrl.isNotEmpty() && newUrl != old.url
-        AppStore.update { d ->
-            d.copy(subscriptions = d.subscriptions.map {
-                if (it.id != id) it else it.copy(
-                    name = name.trim().ifEmpty { it.name },
-                    url = if (urlChanged) newUrl else it.url,
-                    lastError = if (urlChanged) null else it.lastError,
-                )
-            })
+        val request = synchronized(AppStore) {
+            val old = AppStore.data.value.subscriptions.firstOrNull { it.id == id } ?: return null
+            val urlChanged = newUrl.isNotEmpty() && newUrl != old.url
+            val edited = old.copy(
+                name = name.trim().ifEmpty { old.name },
+                url = if (urlChanged) newUrl else old.url,
+                lastError = if (urlChanged) null else old.lastError,
+            )
+            AppStore.update { d ->
+                d.copy(subscriptions = d.subscriptions.map { if (it.id == id) edited else it })
+            }
+            if (!urlChanged) return null
+            fun host(url: String) = runCatching { URL(url).host }.getOrDefault("?")
+            AppLog.i(TAG, "«${old.name}»: ссылка изменена (${host(old.url)} → ${host(newUrl)}), обновляю")
+            startLocked(edited)
         }
-        if (!urlChanged) return null
-        AppLog.i(TAG, "«${old.name}»: ссылка изменена (${URL(old.url).host} → ${runCatching { URL(newUrl).host }.getOrDefault("?")}), обновляю")
-        return refresh(id)
+        return refresh(request)
     }
 
-    fun remove(id: String) = AppStore.update { d ->
-        d.copy(
-            subscriptions = d.subscriptions.filter { it.id != id },
-            profiles = d.profiles.filter { it.subscriptionId != id },
-        )
+    fun remove(id: String) = synchronized(AppStore) {
+        refreshing.remove(id)
+        AppStore.update { d ->
+            d.copy(
+                subscriptions = d.subscriptions.filter { it.id != id },
+                profiles = d.profiles.filter { it.subscriptionId != id },
+            )
+        }
+        _busy.value = refreshing.isNotEmpty()
     }
 
     suspend fun refreshAll(): List<Result<Int>> =
-        AppStore.data.value.subscriptions.map { refresh(it.id) }
+        AppStore.data.value.subscriptions.mapNotNull { refresh(it.id) }
 
-    /** Скачать подписку и заменить её серверы. Возвращает число серверов. */
-    suspend fun refresh(id: String): Result<Int> {
-        val sub = AppStore.data.value.subscriptions.firstOrNull { it.id == id }
-            ?: return Result.failure(IllegalArgumentException("Подписка не найдена"))
-        return runCatching {
+    /** Число серверов или null, если подписку удалили или запрос устарел. */
+    suspend fun refresh(id: String): Result<Int>? {
+        val request = synchronized(AppStore) {
+            val sub = AppStore.data.value.subscriptions.firstOrNull { it.id == id } ?: return null
+            startLocked(sub)
+        }
+        return refresh(request)
+    }
+
+    private suspend fun refresh(request: Request): Result<Int>? {
+        val sub = request.sub
+        val id = sub.id
+        val result = runCatching {
             val (body, info) = download(sub.url)
             val parsed = LinkParser.parseMany(body)
             AppLog.i(TAG, "«${sub.name}»: получено ${body.length} байт, распознано серверов ${parsed.size}")
             check(parsed.isNotEmpty()) { "В подписке нет поддерживаемых серверов" }
-            AppStore.update { d ->
-                d.copy(
-                    profiles = d.profiles.filter { it.subscriptionId != id } +
-                        parsed.map { StoredProfile(it.link, id) },
-                    subscriptions = d.subscriptions.map {
-                        if (it.id == id) it.copy(updatedAt = System.currentTimeMillis(), info = info, lastError = null) else it
-                    },
-                )
-            }
-            parsed.size
-        }.onFailure { e ->
-            AppLog.w(TAG, "«${sub.name}» не обновилась: ${e.message}", e)
-            AppStore.update { d ->
-                d.copy(subscriptions = d.subscriptions.map {
-                    if (it.id == id) it.copy(lastError = e.message ?: e.javaClass.simpleName) else it
-                })
+            Response(parsed.map { StoredProfile(it.link, id) }, info)
+        }
+        return synchronized(AppStore) {
+            try {
+                val error = result.exceptionOrNull()
+                if (error is CancellationException) throw error
+                if (refreshing[id] != request.number) return null
+                val current = AppStore.data.value.subscriptions.firstOrNull { it.id == id && it.url == sub.url }
+                    ?: return null
+                applyLocked(current, result)
+            } finally {
+                // Завершение старого запроса не должно снять отметку нового.
+                refreshing.remove(id, request.number)
+                _busy.value = refreshing.isNotEmpty()
             }
         }
+    }
+
+    private fun applyLocked(sub: Subscription, result: Result<Response>): Result<Int> {
+        val updated = result.fold(
+            onSuccess = { sub.copy(updatedAt = System.currentTimeMillis(), info = it.info, lastError = null) },
+            onFailure = { e ->
+                AppLog.w(TAG, "«${sub.name}» не обновилась: ${e.message}", e)
+                sub.copy(lastError = e.message ?: e.javaClass.simpleName)
+            },
+        )
+        AppStore.update { d ->
+            val profiles = result.getOrNull()?.profiles
+            d.copy(
+                profiles = if (profiles == null) d.profiles else d.profiles.filter { it.subscriptionId != sub.id } + profiles,
+                subscriptions = d.subscriptions.map { if (it.id == sub.id) updated else it },
+            )
+        }
+        return result.map { it.profiles.size }
     }
 
     /** Итог добавления по ссылке: [added] — новые серверы, [existing] — уже были в «Моих серверах». */

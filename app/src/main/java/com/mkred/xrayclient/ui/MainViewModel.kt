@@ -41,7 +41,7 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
 
     /** Серверы, у которых идёт проверка по кнопке «Пинг». */
     val checking = XrayCore.checking
-    val busy = MutableStateFlow(false)
+    val busy = Subscriptions.busy
     val message = MutableStateFlow<String?>(null)
     val offer = MutableStateFlow(UpdateOffer())
     val updateProgress = MutableStateFlow<Updater.Progress?>(null)
@@ -225,29 +225,23 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     }
 
     fun addSubscription(url: String, name: String) = viewModelScope.launch {
-        busy.value = true
         Subscriptions.add(url, name)
-            .onSuccess { message.value = "Добавлено серверов: $it" }
-            .onFailure { message.value = "Подписка добавлена, но не загрузилась: ${it.message}" }
-        busy.value = false
+            ?.onSuccess { message.value = "Добавлено серверов: $it" }
+            ?.onFailure { message.value = "Подписка добавлена, но не загрузилась: ${it.message}" }
     }
 
     fun refreshSubscriptions(silent: Boolean = false) = viewModelScope.launch {
-        busy.value = true
         val results = Subscriptions.refreshAll()
-        busy.value = false
-        if (!silent) {
+        if (!silent && results.isNotEmpty()) {
             val failed = results.count { it.isFailure }
             message.value = if (failed == 0) "Подписки обновлены" else "Не обновилось подписок: $failed"
         }
     }
 
     fun refreshSubscription(id: String) = viewModelScope.launch {
-        busy.value = true
         Subscriptions.refresh(id)
-            .onSuccess { message.value = "Серверов: $it" }
-            .onFailure { message.value = "Ошибка: ${it.message}" }
-        busy.value = false
+            ?.onSuccess { message.value = "Серверов: $it" }
+            ?.onFailure { message.value = "Ошибка: ${it.message}" }
     }
 
     fun removeSubscription(id: String) {
@@ -262,11 +256,9 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
 
     /** Название меняется сразу; новая ссылка тут же скачивается, при ошибке серверы остаются прежние. */
     fun editSubscription(id: String, name: String, url: String) = viewModelScope.launch {
-        busy.value = true
         Subscriptions.edit(id, name, url)
             ?.onSuccess { message.value = "Ссылка сохранена. Серверов: $it"; XrayVpnService.reselect(app) }
             ?.onFailure { message.value = "Ссылка сохранена, но подписка не загрузилась: ${it.message}. Серверы пока прежние." }
-        busy.value = false
     }
 
     /** Подключиться к конкретному серверу: ручной режим на него. */
