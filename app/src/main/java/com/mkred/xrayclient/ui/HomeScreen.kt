@@ -51,6 +51,7 @@ import com.mkred.xrayclient.R
 import com.mkred.xrayclient.data.AppStore
 import com.mkred.xrayclient.data.SelectionMode
 import com.mkred.xrayclient.service.VpnStatus
+import com.mkred.xrayclient.update.UpdateState
 import kotlinx.coroutines.delay
 
 @Composable
@@ -61,6 +62,7 @@ fun HomeScreen(vm: MainViewModel, onToggle: () -> Unit, onOpenServers: () -> Uni
     val profiles by vm.usable.collectAsStateWithLifecycle()
     val busy by vm.busy.collectAsStateWithLifecycle()
     val offer by vm.offer.collectAsStateWithLifecycle()
+    val updateState by vm.updateState.collectAsStateWithLifecycle()
     val auto by vm.autoStatus.collectAsStateWithLifecycle()
 
     val on = vpn.status == VpnStatus.CONNECTED
@@ -107,8 +109,8 @@ fun HomeScreen(vm: MainViewModel, onToggle: () -> Unit, onOpenServers: () -> Uni
             }
         }
 
-        if (offer.release != null && !offer.deferred) {
-            Panel { UpdateAction(vm, offer, onHome = true) }
+        if (updateState != UpdateState.Idle || (offer.release != null && !offer.deferred)) {
+            Panel { UpdateAction(vm, offer, updateState, onHome = true) }
         }
 
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -263,11 +265,33 @@ fun PrimaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifi
     ) { Text(text, fontWeight = FontWeight.SemiBold) }
 }
 
-/** Кнопка «Обновить» или, пока идёт загрузка, полоса с процентами, мегабайтами и «Отменить». */
+/** Оба экрана показывают состояние одной загрузки и одной установки. */
 @Composable
-internal fun UpdateAction(vm: MainViewModel, offer: com.mkred.xrayclient.update.UpdateOffer, onHome: Boolean = false) {
+internal fun UpdateAction(
+    vm: MainViewModel,
+    offer: com.mkred.xrayclient.update.UpdateOffer,
+    state: UpdateState,
+    onHome: Boolean = false,
+) {
+    when (state) {
+        is UpdateState.Installing -> {
+            if (state.awaitingConfirmation) {
+                Text("Подтвердите установку в окне Android", color = C.AccentText, fontWeight = FontWeight.SemiBold)
+                androidx.compose.material3.TextButton(onClick = { vm.cancelPendingInstall(state.sessionId) }) {
+                    Text("Отменить установку", color = C.Text)
+                }
+            } else {
+                Text("Обновление передано установщику Android", color = C.AccentText, fontWeight = FontWeight.SemiBold)
+            }
+            return
+        }
+        is UpdateState.Downloading -> {
+            DownloadProgress(state.progress, vm::cancelUpdate)
+            return
+        }
+        UpdateState.Idle -> Unit
+    }
     val release = offer.release ?: return
-    val progress by vm.updateProgress.collectAsStateWithLifecycle()
     val checking by vm.checkingUpdate.collectAsStateWithLifecycle()
     Text("Доступна версия ${release.tag}", color = C.AccentText, fontWeight = FontWeight.SemiBold)
     if (offer.needsConfirmation) {
@@ -283,22 +307,17 @@ internal fun UpdateAction(vm: MainViewModel, offer: com.mkred.xrayclient.update.
             danger = false,
         )
     }
-    val active = progress
-    if (active == null) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (!offer.deferred) {
-                androidx.compose.material3.TextButton(onClick = vm::deferUpdate, enabled = !checking) {
-                    Text("Позже")
-                }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (!offer.deferred) {
+            androidx.compose.material3.TextButton(onClick = vm::deferUpdate, enabled = !checking) {
+                Text("Позже")
             }
-            PrimaryButton(if (checking && onHome) "Проверяю…" else "Обновить",
-                onClick = { vm.checkUpdate(installing = true) },
-                modifier = Modifier.weight(1f), enabled = !checking)
         }
-        return
+        PrimaryButton(if (checking && onHome) "Проверяю…" else "Обновить",
+            onClick = { vm.checkUpdate(installing = true) },
+            modifier = Modifier.weight(1f), enabled = !checking)
     }
-    DownloadProgress(active, vm::cancelUpdate)
 }
 
 @Composable
