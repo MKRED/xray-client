@@ -29,12 +29,13 @@ class InstallReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val id = intent.getIntExtra(SESSION, -1)
         if (id < 0 || intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, id) != id) return
+        if (!intent.hasExtra(PackageInstaller.EXTRA_STATUS)) return
         val version = intent.getIntExtra(VERSION, -1)
         val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
         val result = installStatus(status, intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE))
         val prefix = "Сборка $version, сессия $id"
         AppLog.install("$prefix · $result · ${context.freeSpace()}", failed = status > 0)
-        if (status != PackageInstaller.STATUS_PENDING_USER_ACTION) return
+        if (!Updater.onInstallStatus(context, id, status)) return
 
         runCatching {
             val confirmation = checkNotNull(IntentCompat.getParcelableExtra(intent, Intent.EXTRA_INTENT, Intent::class.java)) {
@@ -44,6 +45,8 @@ class InstallReceiver : BroadcastReceiver() {
         }.onFailure {
             AppLog.install("$prefix · Не удалось запросить подтверждение: ${updateError(it)}", failed = true)
             runCatching { context.packageManager.packageInstaller.abandonSession(id) }
+                .onSuccess { Updater.confirmationFailed(id) }
+                .onFailure { Updater.refreshSession(context) }
         }
     }
 }

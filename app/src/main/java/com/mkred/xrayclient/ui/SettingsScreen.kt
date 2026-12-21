@@ -12,6 +12,7 @@ import androidx.compose.material3.RadioButton
 import com.mkred.xrayclient.data.SelectionMode
 import com.mkred.xrayclient.data.RouteFallback
 import com.mkred.xrayclient.service.VpnStatus
+import com.mkred.xrayclient.update.UpdateState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -72,7 +73,7 @@ fun SettingsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
     val data by vm.data.collectAsStateWithLifecycle()
     val offer by vm.offer.collectAsStateWithLifecycle()
     val update = offer.release
-    val progress by vm.updateProgress.collectAsStateWithLifecycle()
+    val updateState by vm.updateState.collectAsStateWithLifecycle()
     val checking by vm.checkingUpdate.collectAsStateWithLifecycle()
     val geoUpdating by vm.geoUpdating.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -624,12 +625,12 @@ fun SettingsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
             Text(remember { XrayCore.version() }, fontSize = T.t12, color = C.Muted)
             OutlinedButton(
                 onClick = { vm.checkUpdate() },
-                enabled = !checking && progress == null,
+                enabled = !checking && updateState == UpdateState.Idle,
                 modifier = Modifier.fillMaxWidth(),
-            ) { Text(if (checking) "Проверяю…" else "Проверить обновления") }
-            if (update != null) {
+            ) { Text(if (checking && updateState == UpdateState.Idle) "Проверяю…" else "Проверить обновления") }
+            if (update != null || updateState != UpdateState.Idle) {
                 androidx.compose.material3.HorizontalDivider(color = C.Border)
-                UpdateAction(vm, offer)
+                UpdateAction(vm, offer, updateState)
             }
         }
         UpdateRouting(vm)

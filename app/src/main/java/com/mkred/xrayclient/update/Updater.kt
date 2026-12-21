@@ -40,20 +40,48 @@ object Updater {
         updatePort(AppStore.data.value, VpnStateHolder.state.value, Net.proxyPort, Net.routePorts),
     )
 
-    /**
-     * Номер текущего скачивания. «Отменить» и новое скачивание увеличивают его,
-     * и прежнее скачивание видит, что оно больше не нужно.
-     */
-    private val generation = java.util.concurrent.atomic.AtomicInteger()
+    private val updates = UpdateSession()
+    val state = updates.state
 
-    @Volatile
-    private var download: okhttp3.Call? = null
+    fun cancelDownload() = updates.cancel()
 
-    /** Прервать скачивание APK (если идёт). */
-    fun cancelDownload() {
-        generation.incrementAndGet()
-        download?.cancel()
+    /** После commit() сессия может быть неактивной, пока Android ждёт подтверждения. */
+    private fun ownSessions(context: Context) = context.packageManager.packageInstaller.mySessions
+        .filter { it.appPackageName == context.packageName }
+
+    private fun List<PackageInstaller.SessionInfo>.busySessions() =
+        filter { it.isSealed || it.isActive }.map {
+            UpdateState.Installing(it.sessionId, awaitingConfirmation = it.isSealed && !it.isActive)
+        }
+
+    fun refreshSession(context: Context) {
+        runCatching { updates.reconcile { ownSessions(context).busySessions() } }
+            .onFailure { AppLog.w("Update", "Проверка сессий: ${updateError(it)}") }
     }
+
+    internal fun onInstallStatus(context: Context, id: Int, status: Int): Boolean {
+        // BroadcastReceiver может первым запустить новый процесс.
+        if (status == PackageInstaller.STATUS_PENDING_USER_ACTION && state.value == UpdateState.Idle) {
+            refreshSession(context)
+        }
+        return updates.onStatus(id, status)
+    }
+
+    /** Выход на случай, если система не показала окно подтверждения. */
+    fun cancelPendingInstall(context: Context, id: Int) {
+        val waiting = UpdateState.Installing(id, awaitingConfirmation = true)
+        if (state.value != waiting) return
+        val info = ownSessions(context).firstOrNull { it.sessionId == id }
+        if (info != null) {
+            check(info.isSealed && !info.isActive) { "Android уже выполняет установку" }
+            if (state.value != waiting) return
+            context.packageManager.packageInstaller.abandonSession(id)
+            AppLog.install("Сессия $id · Ожидание установки отменено")
+        }
+        updates.finish(id)
+    }
+
+    internal fun confirmationFailed(id: Int) = updates.finish(id)
 
     data class Release(val versionCode: Int, val tag: String, val apkUrl: String, val notes: String)
 
@@ -95,31 +123,32 @@ object Updater {
 
     private fun codeOf(tag: String) = tag.substringAfterLast('.').toIntOrNull() ?: 0
 
-    /** Скачать APK и открыть системный установщик. */
-    suspend fun downloadAndInstall(context: Context, release: Release, onProgress: (Progress) -> Unit): Result<Unit> =
+    suspend fun downloadAndInstall(context: Context, release: Release): Result<Unit> =
         withContext(Dispatchers.IO) {
-            val my = generation.incrementAndGet()
-            download?.cancel()
-            val cancelled = { generation.get() != my }
-            var stage = "Доступ к установке"
+            var active: UpdateSession.Download? = null
+            var stage = "Проверка сессий"
             runCatching {
-                checkPermission(context)
-                // Удаляем APK, оставшиеся от старого установщика.
-                File(context.cacheDir, "updates").listFiles()?.filter { it.name.endsWith(".apk") }?.forEach { it.delete() }
                 val installer = context.packageManager.packageInstaller
-                // Если процесс был завершён во время загрузки, освобождаем незавершённую сессию.
-                // Не трогаем активные сессии и уже переданные Android на подтверждение.
+                // Не начинаем запрос без успешной проверки сессий, даже после перезапуска.
+                val existing by lazy(LazyThreadSafetyMode.NONE) { ownSessions(context) }
+                val attempt = updates.begin { existing.busySessions() } ?: return@runCatching
+                active = attempt
+                val cancelled = { attempt.cancelled }
+                val onProgress = { progress: Progress -> updates.progress(attempt, progress) }
+                stage = "Доступ к установке"
+                if (cancelled()) throw Cancelled()
+                checkPermission(context)
+                // Удаляем APK и незавершённые записи, оставшиеся после остановки процесса.
+                File(context.cacheDir, "updates").listFiles()?.filter { it.name.endsWith(".apk") }?.forEach { it.delete() }
                 runCatching {
-                    installer.mySessions.filter {
-                        it.appPackageName == context.packageName && !it.isActive && !it.isSealed
-                    }.forEach { installer.abandonSession(it.sessionId) }
+                    existing.filter { !it.isActive && !it.isSealed }.forEach { installer.abandonSession(it.sessionId) }
                 }.onFailure { AppLog.w("Update", "Очистка сессий: ${updateError(it)}") }
                 stage = "Загрузка"
                 val path = path()
                 val route = if (path.port == null) "напрямую" else "через VPN"
                 AppLog.i("Update", "Скачиваю ${release.tag} $route · ${context.freeSpace()}")
                 Net.request(release.apkUrl, readTimeout = 30_000, fixedPath = path, onCall = { c ->
-                    download = c
+                    attempt.call = c
                     if (cancelled()) c.cancel()
                 }) { conn ->
                     val total = conn.contentLengthLong
@@ -148,23 +177,28 @@ object Updater {
                             stage = "Передача установщику, сессия $id"
                             val callback = InstallReceiver.callback(context, id, release.versionCode)
                             AppLog.install("Скачан ${release.tag}: $size байт · сессия $id · ${context.freeSpace()}")
-                            if (cancelled()) throw Cancelled()
+                            if (!updates.submit(attempt, id)) throw Cancelled()
                             session.commit(callback.intentSender)
                             committed = true
                         }
                     } finally {
-                        if (!committed) runCatching { installer.abandonSession(id) }
+                        if (!committed) {
+                            runCatching { installer.abandonSession(id) }
+                            updates.finish(id)
+                        }
                     }
                 }
+            }.also {
+                active?.let(updates::endDownload)
             }.recoverCatching { e ->
-                if (cancelled()) throw Cancelled() else throw e
+                if (active?.cancelled == true) throw Cancelled() else throw e
             }.onFailure {
                 if (it is Cancelled) {
                     AppLog.i("Update", "Скачивание ${release.tag} отменено")
                 } else {
                     AppLog.install("${release.tag} · $stage · ${updateError(it)} · ${context.freeSpace()}", failed = true)
                 }
-            }.also { if (!cancelled()) download = null }
+            }
         }
 
     /** Пишем сразу в установщик, чтобы на ТВ не требовалось место для второй копии APK. */

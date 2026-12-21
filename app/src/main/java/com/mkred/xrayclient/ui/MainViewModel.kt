@@ -19,6 +19,7 @@ import com.mkred.xrayclient.service.VpnStateHolder
 import com.mkred.xrayclient.service.XrayVpnService
 import com.mkred.xrayclient.update.Updater
 import com.mkred.xrayclient.update.UpdateOffer
+import com.mkred.xrayclient.update.UpdateState
 import com.mkred.xrayclient.core.Blocks
 import com.mkred.xrayclient.core.NetworkState
 import com.mkred.xrayclient.core.Quality
@@ -45,7 +46,7 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     val busy = Subscriptions.busy
     val message = MutableStateFlow<String?>(null)
     val offer = MutableStateFlow(UpdateOffer())
-    val updateProgress = MutableStateFlow<Updater.Progress?>(null)
+    val updateState = Updater.state
     val checkingUpdate = MutableStateFlow(false)
 
 
@@ -333,7 +334,7 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
 
     fun checkUpdate(silent: Boolean = false, installing: Boolean = false) = viewModelScope.launch {
         val current = offer.value
-        if (checkingUpdate.value || updateProgress.value != null || current.needsConfirmation) return@launch
+        if (checkingUpdate.value || updateState.value != UpdateState.Idle || current.needsConfirmation) return@launch
         if (installing && current.release == null) return@launch
         checkingUpdate.value = true
         try {
@@ -344,7 +345,8 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
                     silent -> Unit
                     latest == null -> message.value = "У вас последняя версия"
                     !installing -> message.value = "Доступна версия ${latest.tag}"
-                    !next.needsConfirmation -> downloadUpdate(latest)
+                    !next.needsConfirmation -> Updater.downloadAndInstall(app, latest)
+                        .onFailure { if (it !is Updater.Cancelled) message.value = it.message }
                 }
             }.onFailure { if (!silent) message.value = "Не удалось проверить обновления. ${it.message}" }
         } finally {
@@ -468,30 +470,18 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         message.value = "Лог очищен"
     }
 
-    private var downloadJob: kotlinx.coroutines.Job? = null
+    fun cancelUpdate() = Updater.cancelDownload()
 
-    private fun downloadUpdate(r: Updater.Release) {
-        if (updateProgress.value != null) return
-        updateProgress.value = Updater.Progress(0, -1)
-        val job = viewModelScope.launch {
-            Updater.downloadAndInstall(app, r) { p ->
-                // После «Отменить» поздние отчёты о ходе не должны вернуть полосу
-                if (downloadJob == coroutineContext[kotlinx.coroutines.Job]) updateProgress.value = p
-            }.onFailure { if (it !is Updater.Cancelled) message.value = it.message }
-            if (downloadJob == coroutineContext[kotlinx.coroutines.Job]) {
-                updateProgress.value = null
-                downloadJob = null
+    fun cancelPendingInstall(id: Int) = viewModelScope.launch(Dispatchers.IO) {
+        runCatching { Updater.cancelPendingInstall(app, id) }
+            .onFailure {
+                message.value = "Не удалось отменить установку. ${it.message}"
+                Updater.refreshSession(app)
             }
-        }
-        downloadJob = job
     }
 
-    /** «Отменить»: экран возвращается к кнопке сразу, загрузка обрывается следом. */
-    fun cancelUpdate() {
-        if (updateProgress.value == null) return
-        downloadJob = null
-        updateProgress.value = null
-        Updater.cancelDownload()
+    fun refreshUpdateSession() = viewModelScope.launch(Dispatchers.IO) {
+        Updater.refreshSession(app)
     }
 
     /** Не перезапускает ядро и не рвёт соединения: настройка читается при следующем запросе. */
