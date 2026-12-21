@@ -17,7 +17,7 @@ enum class BlockType(val title: String) {
 /**
  * Блок приоритета. Блоки проверяются сверху вниз; берётся первый, где есть
  * рабочий сервер, а внутри блока — сервер с наименьшим пингом.
- * В конце всегда неявно стоит «Любой рабочий».
+ * Если ни один блок не подошёл, применяется запасное действие.
  */
 data class PriorityBlock(
     val id: String,
@@ -63,18 +63,18 @@ enum class SelectionMode {
     ROUTES,
 }
 
-/** Что делать с приложениями маршрута, если ни один его сервер не работает. */
-enum class RouteFallback {
+/** Что делать, если ни в одном блоке «Приоритета» или маршрута нет рабочего сервера. */
+enum class RouteFallback(val title: String) {
     /** Без интернета: ничего не уходит мимо VPN. */
-    BLOCK,
+    BLOCK("Без интернета"),
 
     /** Напрямую, мимо VPN. */
-    DIRECT,
+    DIRECT("Напрямую без VPN"),
 }
 
 /**
  * Маршрут: группа приложений со своими блоками серверов. Блоки проверяются сверху вниз,
- * как в «Приоритете», но без «Любой рабочий» в конце: если рабочих нет — [fallback].
+ * как в «Приоритете». Если рабочих нет, действует [fallback].
  * Одно приложение — только в одном маршруте.
  */
 data class AppRoute(
@@ -186,8 +186,9 @@ data class AppData(
     val mode: SelectionMode = SelectionMode.FASTEST,
     /** Сервер для ручного режима. */
     val selectedId: String? = null,
-    /** Блоки режима «Приоритет» сверху вниз (без закреплённого «Любой рабочий»). */
+    /** Блоки режима «Приоритет» сверху вниз. */
     val blocks: List<PriorityBlock> = emptyList(),
+    val priorityFallback: RouteFallback = RouteFallback.BLOCK,
     val testUrl: String = "https://www.gstatic.com/generate_204",
     /** Как часто проверять серверы во время работы, секунды. */
     val checkIntervalSec: Int = 30,

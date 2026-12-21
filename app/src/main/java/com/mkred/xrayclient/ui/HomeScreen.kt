@@ -65,6 +65,7 @@ fun HomeScreen(vm: MainViewModel, onToggle: () -> Unit, onOpenServers: () -> Uni
 
     val on = vpn.status == VpnStatus.CONNECTED
     val connecting = vpn.status == VpnStatus.CONNECTING
+    val fallback = vpn.priorityFallback?.takeIf { on && data.mode == SelectionMode.PRIORITY }
 
     // Текущий сервер: при подключении — активный, иначе — что будет выбрано в ручном режиме
     val shown = AppStore.profile(vpn.profileId)
@@ -113,16 +114,21 @@ fun HomeScreen(vm: MainViewModel, onToggle: () -> Unit, onOpenServers: () -> Uni
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text(
                 when (vpn.status) {
-                    VpnStatus.CONNECTED -> "Подключено"
+                    VpnStatus.CONNECTED -> fallback?.title ?: "Подключено"
                     VpnStatus.CONNECTING -> "Подключение…"
                     VpnStatus.DISCONNECTED -> "Отключено"
                 },
                 fontSize = T.t26,
                 fontWeight = FontWeight.Bold,
-                color = if (on) C.AccentText else C.Text,
+                color = when {
+                    fallback != null -> C.Warn
+                    on -> C.AccentText
+                    else -> C.Text
+                },
             )
             Text(
                 when {
+                    fallback != null -> "Сеанс ${formatElapsed(now - vpn.connectedAt)}"
                     on -> "В сети ${formatElapsed(now - vpn.connectedAt)}"
                     connecting -> vpn.message ?: ""
                     vpn.message != null -> vpn.message!!
@@ -145,7 +151,7 @@ fun HomeScreen(vm: MainViewModel, onToggle: () -> Unit, onOpenServers: () -> Uni
             Text(modeLabel(data.mode, data.metric == com.mkred.xrayclient.data.Metric.QUALITY), color = C.AccentText, fontSize = T.t13, fontWeight = FontWeight.SemiBold)
         }
 
-        auto?.takeIf { on && !routes && data.autoCheck && data.metric == com.mkred.xrayclient.data.Metric.QUALITY }?.let { a -> AutoStatusChip(a) }
+        auto?.takeIf { on && !routes && fallback == null && data.autoCheck && data.metric == com.mkred.xrayclient.data.Metric.QUALITY }?.let { a -> AutoStatusChip(a) }
 
         if (routes) {
             HomeRoutesList(vm, onOpen = onOpenServers, modifier = Modifier.weight(1f, fill = false))
@@ -162,11 +168,16 @@ fun HomeScreen(vm: MainViewModel, onToggle: () -> Unit, onOpenServers: () -> Uni
         ) {
             Column(Modifier.weight(1f)) {
                 Text(
-                    shown?.name ?: if (data.mode == SelectionMode.MANUAL) "Сервер не выбран" else "Выбирается автоматически",
+                    when {
+                        fallback != null -> "В блоках нет рабочих серверов"
+                        shown != null -> shown.name
+                        data.mode == SelectionMode.MANUAL -> "Сервер не выбран"
+                        else -> "Выбирается автоматически"
+                    },
                     fontSize = T.t16, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    shown?.subtitle ?: "Серверов: ${profiles.size}",
+                    if (fallback != null) "Открыть блоки приоритета" else shown?.subtitle ?: "Серверов: ${profiles.size}",
                     fontSize = T.t13, color = C.Muted,
                 )
             }

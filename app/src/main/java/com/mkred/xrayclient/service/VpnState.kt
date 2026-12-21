@@ -1,5 +1,6 @@
 package com.mkred.xrayclient.service
 
+import com.mkred.xrayclient.data.RouteFallback
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -14,6 +15,8 @@ data class VpnState(
     val message: String? = null,
     /** Режим «Маршруты»: id маршрута → id его сервера, null — рабочих серверов нет. */
     val routeServers: Map<String, String?> = emptyMap(),
+    /** Запасное действие, фактически установленное вместо основного сервера. */
+    val priorityFallback: RouteFallback? = null,
 )
 
 /** Общее состояние VPN: сервис пишет, интерфейс читает. */

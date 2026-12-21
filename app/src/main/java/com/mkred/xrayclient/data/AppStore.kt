@@ -184,7 +184,7 @@ object AppStore {
 
     // ---- JSON ----
 
-    private fun toJson(d: AppData) = JSONObject().apply {
+    internal fun toJson(d: AppData) = JSONObject().apply {
         put("subscriptions", JSONArray().apply {
             d.subscriptions.forEach { s ->
                 put(JSONObject().apply {
@@ -214,6 +214,7 @@ object AppStore {
         })
         put("mode", d.mode.name)
         d.selectedId?.let { put("selectedId", it) }
+        put("priorityFallback", d.priorityFallback.name)
         put("blocks", JSONArray().apply { d.blocks.forEach { put(blockJson(it)) } })
         put("routes", JSONArray().apply {
             d.routes.forEach { r ->
@@ -252,7 +253,10 @@ object AppStore {
         put("splitApps", JSONArray(d.splitApps.toList()))
     }
 
-    private fun fromJson(o: JSONObject): AppData {
+    private fun fallbackFrom(value: String) =
+        if (value == RouteFallback.DIRECT.name) RouteFallback.DIRECT else RouteFallback.BLOCK
+
+    internal fun fromJson(o: JSONObject): AppData {
         val subs = o.optJSONArray("subscriptions").objects().map { s ->
             Subscription(
                 id = s.getString("id"),
@@ -277,6 +281,7 @@ object AppStore {
             profiles = profiles,
             mode = runCatching { SelectionMode.valueOf(o.optString("mode")) }.getOrDefault(defaults.mode),
             selectedId = o.optString("selectedId").ifEmpty { null },
+            priorityFallback = fallbackFrom(o.optString("priorityFallback")),
             blocks = o.optJSONArray("blocks").objects().mapNotNull(::blockFrom),
             routes = o.optJSONArray("routes").objects().map { r ->
                 AppRoute(
@@ -285,7 +290,7 @@ object AppStore {
                     color = r.optLong("color", 0xFF3DDC84),
                     apps = r.optJSONArray("apps").strings(),
                     blocks = r.optJSONArray("blocks").objects().mapNotNull(::blockFrom),
-                    fallback = runCatching { RouteFallback.valueOf(r.optString("fallback")) }.getOrDefault(RouteFallback.BLOCK),
+                    fallback = fallbackFrom(r.optString("fallback")),
                 )
             },
             restRouteId = o.optString("restRoute").ifEmpty { null },

@@ -24,11 +24,11 @@ internal class QuickStart(
     }
 
     fun single(): Profile? = when (data.mode) {
-        SelectionMode.MANUAL -> usable.firstOrNull { it.id == data.selectedId }
-        SelectionMode.PRIORITY -> fromBlocks(Blocks.withAny(data))
-        SelectionMode.FASTEST -> fromBlocks(listOf(Blocks.ANY))
+        SelectionMode.MANUAL -> usable.firstOrNull { it.id == data.selectedId } ?: usable.firstOrNull()
+        SelectionMode.PRIORITY -> fromBlocks(data.blocks)
+        SelectionMode.FASTEST -> fromBlocks(listOf(Blocks.ANY)) ?: usable.firstOrNull()
         SelectionMode.ROUTES -> error("Для маршрутов серверы выбираются отдельно")
-    } ?: usable.firstOrNull()
+    }
 
     fun routes(): Map<String, Profile?> = data.routes.associate { it.id to fromBlocks(it.blocks) }
 

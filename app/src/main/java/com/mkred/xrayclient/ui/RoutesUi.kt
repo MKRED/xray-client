@@ -27,6 +27,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -68,9 +70,9 @@ import com.mkred.xrayclient.core.Blocks
 import com.mkred.xrayclient.core.NetworkState
 import com.mkred.xrayclient.data.AppData
 import com.mkred.xrayclient.data.AppRoute
-import com.mkred.xrayclient.data.AppStore
 import com.mkred.xrayclient.data.InstalledApps
 import com.mkred.xrayclient.data.PriorityBlock
+import com.mkred.xrayclient.data.Profile
 import com.mkred.xrayclient.data.RouteFallback
 import com.mkred.xrayclient.service.VpnState
 import com.mkred.xrayclient.service.VpnStatus
@@ -104,15 +106,16 @@ private fun RouteBar(color: Color) {
 }
 
 /** Сервер маршрута в работающем VPN: null — VPN выключен или маршрут ещё не проверен. */
-private sealed interface RouteNow {
+internal sealed interface RouteNow {
     data object Down : RouteNow
     data class Up(val name: String, val delay: Long?) : RouteNow
 }
 
-private fun routeNow(r: AppRoute, vpn: VpnState, delays: Map<String, Long>): RouteNow? {
+internal fun routeNow(r: AppRoute, vpn: VpnState, profiles: List<Profile>, delays: Map<String, Long>): RouteNow? {
     if (vpn.status != VpnStatus.CONNECTED || r.id !in vpn.routeServers) return null
     val id = vpn.routeServers[r.id] ?: return RouteNow.Down
-    return RouteNow.Up(AppStore.profile(id)?.name ?: "?", delays[id]?.takeIf { it > 0 })
+    val name = profiles.firstOrNull { it.id == id }?.name
+    return RouteNow.Up(name ?: "—", delays[id]?.takeIf { it > 0 })
 }
 
 /** Сколько приложений без маршрута (без системных — как в списке выбора). */
@@ -124,21 +127,21 @@ private fun restCount(data: AppData): Int? {
     return apps?.count { !it.system && it.pkg !in inRoutes }
 }
 
-private fun restName(data: AppData): String =
+internal fun restName(data: AppData): String =
     data.routes.firstOrNull { it.id == data.restRouteId }?.let { "как «${it.name}»" } ?: "напрямую"
 
 // ---- главный экран ----
 
 /**
- * Маршруты на главном: цвет, название, число приложений и пинг. Прокручивается сам,
+ * Маршруты на главном: цвет, название, число приложений, активный сервер и пинг. Прокручивается сам,
  * без всего экрана; сверху и снизу — мягкое затемнение, если есть что прокрутить.
  */
 @Composable
 fun HomeRoutesList(vm: MainViewModel, onOpen: () -> Unit, modifier: Modifier = Modifier) {
     val data by vm.data.collectAsStateWithLifecycle()
     val vpn by vm.vpn.collectAsStateWithLifecycle()
+    val profiles by vm.profiles.collectAsStateWithLifecycle()
     val delays by vm.delays.collectAsStateWithLifecycle()
-    val rest = restCount(data)
     val state = rememberLazyListState()
     val top by remember { derivedStateOf { state.canScrollBackward } }
     val bottom by remember { derivedStateOf { state.canScrollForward } }
@@ -149,19 +152,24 @@ fun HomeRoutesList(vm: MainViewModel, onOpen: () -> Unit, modifier: Modifier = M
     Box(modifier.fillMaxWidth().clip(shape).background(C.Surface).border(BorderStroke(1.dp, C.Border), shape)) {
         LazyColumn(state = state) {
             items(data.routes, key = { it.id }) { r ->
-                val now = routeNow(r, vpn, delays)
-                HomeRow(Color(r.color), r.name, appsWord(r.apps.size), onOpen) {
+                val now = routeNow(r, vpn, profiles, delays)
+                val server = (now as? RouteNow.Up)?.name ?: "—"
+                HomeRow(Color(r.color), r.name, "${appsWord(r.apps.size)} · $server", onOpen) {
                     when (now) {
                         null -> {}
-                        RouteNow.Down -> Text("нет серверов", fontSize = T.t13, color = C.Error)
-                        is RouteNow.Up -> Text(now.delay?.let { "$it мс" } ?: "—", fontSize = T.t13, color = delayColor(now.delay))
+                        RouteNow.Down -> if (r.fallback == RouteFallback.DIRECT) {
+                            Text("напрямую", fontSize = T.t13, color = C.Warn)
+                        } else {
+                            Text("нет серверов", fontSize = T.t13, color = C.Error)
+                        }
+                        is RouteNow.Up -> Text(delayText(now.delay), fontSize = T.t13, color = delayColor(now.delay))
                     }
                 }
                 HorizontalDivider(color = C.Border)
             }
             item(key = "rest") {
-                HomeRow(RestBar, "Остальные", rest?.let(::appsWord) ?: "все остальные приложения", onOpen) {
-                    Text(restName(data), fontSize = T.t13, color = C.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                HomeRow(RestBar, "Остальные приложения", restName(data), onOpen, nameColor = C.Muted) {
+                    Icon(Icons.Chevron, contentDescription = null, tint = C.Muted, modifier = Modifier.size(18.dp))
                 }
             }
         }
@@ -173,7 +181,14 @@ fun HomeRoutesList(vm: MainViewModel, onOpen: () -> Unit, modifier: Modifier = M
 }
 
 @Composable
-private fun HomeRow(color: Color, name: String, sub: String, onClick: () -> Unit, trailing: @Composable () -> Unit) {
+private fun HomeRow(
+    color: Color,
+    name: String,
+    sub: String,
+    onClick: () -> Unit,
+    nameColor: Color = C.Text,
+    trailing: @Composable () -> Unit,
+) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -185,8 +200,8 @@ private fun HomeRow(color: Color, name: String, sub: String, onClick: () -> Unit
     ) {
         RouteBar(color)
         Column(Modifier.weight(1f)) {
-            Text(name, fontSize = T.t16, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(sub, fontSize = T.t12, color = C.Muted, maxLines = 1)
+            Text(name, fontSize = T.t16, fontWeight = FontWeight.SemiBold, color = nameColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(sub, fontSize = T.t12, color = C.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         trailing()
     }
@@ -200,13 +215,14 @@ private fun HomeRow(color: Color, name: String, sub: String, onClick: () -> Unit
 fun RoutesList(vm: MainViewModel, modifier: Modifier) {
     val data by vm.data.collectAsStateWithLifecycle()
     val vpn by vm.vpn.collectAsStateWithLifecycle()
+    val profiles by vm.profiles.collectAsStateWithLifecycle()
     val delays by vm.delays.collectAsStateWithLifecycle()
     var editing by remember { mutableStateOf<String?>(null) }
     val rest = restCount(data)
 
     LazyColumn(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
         items(data.routes, key = { it.id }) { r ->
-            RouteCard(r, routeNow(r, vpn, delays)) { editing = r.id }
+            RouteCard(r, routeNow(r, vpn, profiles, delays)) { editing = r.id }
         }
         item(key = "add") {
             OutlinedButton(
@@ -350,7 +366,7 @@ private fun RouteEditorDialog(vm: MainViewModel, routeId: String, onClose: () ->
     // Последний перемещённый блок и номер нажатия — для зелёной рамки, как в «Приоритете»
     var moved by remember { mutableStateOf<Pair<String, Int>?>(null) }
     var confirmDelete by remember { mutableStateOf(false) }
-    val now = routeNow(r, vpn, delays)
+    val now = routeNow(r, vpn, all, delays)
     val mobile = remember(data) { NetworkState.isMobile() }
 
     /** Изменить маршрут по его текущему состоянию, а не по снимку на момент открытия окна. */
@@ -503,13 +519,7 @@ private fun RouteEditorDialog(vm: MainViewModel, routeId: String, onClose: () ->
                     Text("  Добавить блок", color = C.Text)
                 }
 
-                Label("Если ни один сервер не работает")
-                FallbackRow("Без интернета", "По умолчанию. Ничего не уйдёт мимо VPN", r.fallback == RouteFallback.BLOCK) {
-                    upd { it.copy(fallback = RouteFallback.BLOCK) }
-                }
-                FallbackRow("Пустить напрямую", "Приложения работают, но без VPN", r.fallback == RouteFallback.DIRECT) {
-                    upd { it.copy(fallback = RouteFallback.DIRECT) }
-                }
+                FallbackOptions(r.fallback) { fallback -> upd { it.copy(fallback = fallback) } }
 
                 OutlinedButton(
                     onClick = { confirmDelete = true },
@@ -590,18 +600,33 @@ private fun Label(text: String) {
 }
 
 @Composable
+internal fun FallbackOptions(selected: RouteFallback, onSelect: (RouteFallback) -> Unit) {
+    Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Label("Если ни один сервер не работает")
+        FallbackRow("Без интернета", "По умолчанию. Ничего не уйдёт мимо VPN", selected == RouteFallback.BLOCK) {
+            onSelect(RouteFallback.BLOCK)
+        }
+        FallbackRow("Пустить напрямую", "Приложения работают, но без VPN", selected == RouteFallback.DIRECT) {
+            onSelect(RouteFallback.DIRECT)
+        }
+    }
+}
+
+@Composable
 private fun FallbackRow(title: String, sub: String, selected: Boolean, onClick: () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
             .background(if (selected) C.AccentBg else C.Surface)
-            .clickable(role = Role.RadioButton, onClick = onClick)
+            .selectable(selected, role = Role.RadioButton, onClick = onClick)
             .heightIn(min = 56.dp)
             .padding(horizontal = 4.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        RadioButton(selected = selected, onClick = onClick, colors = RadioButtonDefaults.colors(selectedColor = C.Accent))
+        Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+            RadioButton(selected = selected, onClick = null, colors = RadioButtonDefaults.colors(selectedColor = C.Accent))
+        }
         Column(Modifier.weight(1f)) {
             Text(title, fontSize = T.t14)
             Text(sub, fontSize = T.t12, color = C.Muted)

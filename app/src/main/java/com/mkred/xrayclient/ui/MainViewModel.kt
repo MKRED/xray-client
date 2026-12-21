@@ -10,6 +10,7 @@ import com.mkred.xrayclient.core.XrayCore
 import com.mkred.xrayclient.data.AppStore
 import com.mkred.xrayclient.data.AppRoute
 import com.mkred.xrayclient.data.PriorityBlock
+import com.mkred.xrayclient.data.RouteFallback
 import com.mkred.xrayclient.data.SelectionMode
 import com.mkred.xrayclient.data.SplitMode
 import com.mkred.xrayclient.data.Subscriptions
@@ -153,6 +154,12 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
 
     // ---- блоки приоритета ----
 
+    fun setPriorityFallback(fallback: RouteFallback) {
+        if (data.value.priorityFallback == fallback) return
+        AppStore.update { it.copy(priorityFallback = fallback) }
+        XrayVpnService.reselect(app)
+    }
+
     fun saveBlock(b: PriorityBlock) {
         AppLog.i("Settings", "Блок сохранён: ${b.type} ${b.keywords} sub=${b.subscriptionId} maxPing=${b.maxPingMs} mobile=${b.mobileOnly}")
         AppStore.saveBlock(b)
@@ -196,7 +203,7 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         if (cur == null || d.mode != SelectionMode.PRIORITY) return null
         val mobile = NetworkState.isMobile()
         val dl = delays.value
-        for (b in Blocks.withAny(d)) {
+        for (b in d.blocks) {
             if (Blocks.skipReason(b, mobile) != null) continue
             val cands = Blocks.candidates(b, d, usable.value)
             if (cands.isEmpty()) continue
@@ -299,6 +306,7 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
 
     fun addLinks(text: String) {
         val r = Subscriptions.addLinks(text)
+        if (r.added > 0 && data.value.mode == SelectionMode.PRIORITY) XrayVpnService.reselect(app)
         message.value = when {
             r.added == 0 && r.existing.isEmpty() -> "Не нашёл поддерживаемых ссылок"
             r.added == 0 && r.existing.size == 1 -> "Этот сервер уже есть в «Моих серверах»: «${r.existing[0].name}»"
@@ -309,7 +317,10 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun removeProfile(id: String) = Subscriptions.removeProfile(id)
+    fun removeProfile(id: String) {
+        Subscriptions.removeProfile(id)
+        if (data.value.mode == SelectionMode.PRIORITY) XrayVpnService.reselect(app)
+    }
 
     fun deferUpdate() {
         offer.value = offer.value.copy(deferred = true)

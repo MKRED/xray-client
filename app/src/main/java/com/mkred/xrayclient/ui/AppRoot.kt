@@ -68,7 +68,7 @@ fun AppRoot(vm: MainViewModel, onToggleVpn: () -> Unit) {
                         selected = tab == i,
                         onClick = { tab = i },
                         icon = { Icon(t.icon, contentDescription = null) },
-                        label = { Text(t.title, maxLines = 1, softWrap = false, fontSize = T.t11) },
+                        label = { Text(t.title, maxLines = 1, softWrap = false, fontSize = T.t11, letterSpacing = 0.sp) },
                         colors = NavigationBarItemDefaults.colors(
                             selectedIconColor = C.AccentText,
                             selectedTextColor = C.AccentText,

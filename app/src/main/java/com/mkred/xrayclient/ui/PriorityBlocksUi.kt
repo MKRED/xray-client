@@ -98,7 +98,7 @@ fun PriorityBlocksList(vm: MainViewModel, modifier: Modifier) {
 
     // После перестановки сразу показываем сервер, который выберет служба (см. MainViewModel.predictedServer)
     val curId = if (vpn.profileId != null) predicted ?: vpn.profileId else null
-    val blocks = Blocks.withAny(data)
+    val blocks = data.blocks
     val activeIdx = blocks.indexOfFirst { b ->
         curId != null && Blocks.skipReason(b, mobile) == null &&
             Blocks.candidates(b, data, usable).any { it.id == curId }
@@ -141,11 +141,11 @@ fun PriorityBlocksList(vm: MainViewModel, modifier: Modifier) {
                 working = working,
                 delays = delays,
                 activeId = curId,
-                canUp = !Blocks.isAny(b) && i > 0,
-                canDown = !Blocks.isAny(b) && i < data.blocks.lastIndex,
+                canUp = i > 0,
+                canDown = i < data.blocks.lastIndex,
                 onUp = { move(b.id, -1) },
                 onDown = { move(b.id, 1) },
-                onClick = if (Blocks.isAny(b)) null else ({ editing = b to false }),
+                onClick = { editing = b to false },
             )
         }
         item(key = "add") {
@@ -158,12 +158,16 @@ fun PriorityBlocksList(vm: MainViewModel, modifier: Modifier) {
                 Text("  Добавить блок", color = C.Text)
             }
         }
+        item(key = "fallback") {
+            FallbackOptions(data.priorityFallback, vm::setPriorityFallback)
+        }
         item(key = "hint") {
             Text(
                 modifier = Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null, placementSpec = slideSpec).padding(bottom = 12.dp),
-                text = "Нажмите на блок, чтобы изменить или удалить его. «Любой рабочий» всегда последний. " +
-                    "На блок выше возвращаемся после 2 успешных проверок подряд.",
-                fontSize = T.t12, color = C.Muted,
+                text = if (blocks.isEmpty()) "Пока блоков нет, сразу действует выбранный вариант."
+                    else "Нажмите на блок, чтобы изменить или удалить его. " +
+                        "На блок выше возвращаемся после двух успешных проверок подряд.",
+                fontSize = T.t12, lineHeight = T.t16, color = C.Muted,
             )
         }
     }
@@ -232,7 +236,7 @@ private fun BlockCard(
     canDown: Boolean,
     onUp: () -> Unit,
     onDown: () -> Unit,
-    onClick: (() -> Unit)?,
+    onClick: () -> Unit,
 ) {
     val active = status == BlockStatus.ACTIVE
     val shape = RoundedCornerShape(16.dp)
@@ -243,7 +247,7 @@ private fun BlockCard(
             .clip(shape)
             .background(if (active) C.AccentBg else C.Surface)
             .border(BorderStroke(1.dp, if (active) C.AccentBorder else C.Border), shape)
-            .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
+            .clickable(role = Role.Button, onClick = onClick)
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -255,7 +259,7 @@ private fun BlockCard(
                 Text("${index + 1}", fontWeight = FontWeight.Bold, fontSize = T.t14, color = if (active) C.Bg else C.Text)
             }
             Column(Modifier.weight(1f)) {
-                val typeLabel = if (Blocks.isAny(block)) "ЗАКРЕПЛЁН" else block.type.title.uppercase()
+                val typeLabel = block.type.title.uppercase()
                 // Всегда одна строка: на узком экране обрезается тип, а состояние видно целиком.
                 // У активного блока состояния нет — его и так видно по зелёной карточке
                 Row {
@@ -354,7 +358,7 @@ private fun serversWord(n: Int): String {
 fun AddBlockDialog(
     onPick: (BlockType) -> Unit,
     onClose: () -> Unit,
-    hint: String = "Добавится в конец, перед «Любой рабочий». Потом его можно переместить.",
+    hint: String = "Добавится в конец списка. Потом его можно переместить.",
 ) {
     val items = listOf(
         Triple(BlockType.SUB_KEYWORDS, "Из одной подписки — только серверы, в названии которых есть нужные слова", Icons.Filter),

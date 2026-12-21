@@ -244,7 +244,7 @@ object AutoCheck {
         val pool: List<Profile> = when (data.mode) {
             SelectionMode.PRIORITY -> {
                 val mobile = NetworkState.isMobile()
-                val blocks = Blocks.withAny(data).filter { Blocks.skipReason(it, mobile) == null }
+                val blocks = data.blocks.filter { Blocks.skipReason(it, mobile) == null }
                 val idx = blocks.indexOfFirst { b -> Blocks.candidates(b, data, usable).any { it.id == cur.id } }
                 val mineBlock = blocks.getOrNull(idx)?.let { b ->
                     rank(Blocks.candidates(b, data, usable).filter { ok(it) && Blocks.passes(b, delays[it.id]) })

@@ -17,12 +17,14 @@ object XrayConfig {
     private const val SERVER_PREFIX = "s-"
     private const val ROUTE_PREFIX = "r-"
 
+    fun mainTag(profile: Profile?, fallback: RouteFallback): String =
+        profile?.let(::serverTag) ?: if (fallback == RouteFallback.DIRECT) "direct" else "block"
+
     /** Одинаковые цели до открытия TUN в ядре и при последующих переключениях. */
     fun routeTags(data: AppData, selected: Map<String, Profile?>): Map<String, String> = buildMap {
         val rest = data.routes.firstOrNull { it.id == data.restRouteId }
         for (route in data.routes) {
-            val fallback = if (route.fallback == RouteFallback.DIRECT) "direct" else "block"
-            put(routeTag(route.id), selected[route.id]?.let(::serverTag) ?: fallback)
+            put(routeTag(route.id), mainTag(selected[route.id], route.fallback))
         }
         // При прямом обходе остальных в TUN попадают только приложения маршрутов.
         val other = rest ?: data.routes.firstOrNull { it.apps.isNotEmpty() }

@@ -49,6 +49,49 @@ class QuickStartTest {
         assertNull(quick(data.copy(routes = listOf(route.copy(blocks = listOf(auto.copy(maxPingMs = 42)))))).routes()["r"])
     }
 
+    @Test fun priorityCannotUseAnUnrelatedServer() {
+        val d = data.copy(mode = SelectionMode.PRIORITY, selectedId = outside.id)
+        assertNull(quick(d).single())
+        for (block in listOf(auto.copy(maxPingMs = 42), auto.copy(mobileOnly = true))) {
+            assertNull(quick(d.copy(blocks = listOf(block))).single())
+        }
+        val priority = d.copy(blocks = listOf(auto))
+        assertNull(QuickStart(priority, listOf(outside), false, emptyMap(), now).single())
+        val failed = history + listOf(a, b).associate { it.id to listOf(PingPoint(now, -1)) }
+        assertNull(QuickStart(priority, all, false, failed, now).single())
+        assertFalse(Blocks.allows(priority, all, false, outside, 1))
+        assertFalse(Blocks.allows(priority, listOf(outside), false, b, 42))
+        assertTrue(Blocks.allows(priority, all, false, b, 42))
+    }
+
+    @Test fun priorityFallbackIsPinnedBeforeVpnStarts() {
+        for (fallback in RouteFallback.entries) {
+            val expected = if (fallback == RouteFallback.DIRECT) "direct" else "block"
+            val target = XrayConfig.mainTag(null, fallback)
+            assertEquals(expected, target)
+            assertEquals(XrayConfig.serverTag(a), XrayConfig.mainTag(a, fallback))
+            for (profiles in listOf(emptyList(), all)) {
+                val config = XrayConfig.forVpn(profiles, targets = mapOf(XrayConfig.BALANCER to target))
+                val balancer = JSONObject(config).getJSONObject("routing").getJSONArray("balancers").getJSONObject(0)
+                assertEquals(XrayConfig.BALANCER, balancer.getString("tag"))
+                val selectors = balancer.getJSONArray("selector")
+                assertEquals(1, selectors.length())
+                assertEquals(expected, selectors.getString(0))
+            }
+        }
+    }
+
+    @Test fun priorityFallbackIsIndependentAndDefaultsToBlock() {
+        val json = AppStore.toJson(data.copy(mode = SelectionMode.PRIORITY, priorityFallback = RouteFallback.DIRECT))
+        val restored = AppStore.fromJson(json)
+        assertEquals(RouteFallback.DIRECT, restored.priorityFallback)
+        assertEquals(RouteFallback.BLOCK, restored.routes.single().fallback)
+        json.put("priorityFallback", "unknown")
+        assertEquals(RouteFallback.BLOCK, AppStore.fromJson(json).priorityFallback)
+        json.remove("priorityFallback")
+        assertEquals(RouteFallback.BLOCK, AppStore.fromJson(json).priorityFallback)
+    }
+
     @Test fun startupConfigPinsEveryBalancerIncludingFallbacks() {
         val routes = listOf(route, route.copy(id = "blocked", blocks = emptyList()),
             route.copy(id = "direct", blocks = emptyList(), fallback = RouteFallback.DIRECT))

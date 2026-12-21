@@ -9,18 +9,12 @@ import com.mkred.xrayclient.data.Stats
 /** Какие серверы входят в блок и как его назвать. Общая логика для выбора и интерфейса. */
 object Blocks {
 
-    /** Закреплённый последним блок «Любой рабочий». */
+    /** Служебный блок режима «Быстрый». В «Приоритете» участвуют только блоки пользователя. */
     val ANY = PriorityBlock(id = "any", type = BlockType.SUBSCRIPTION)
-    const val ANY_TITLE = "Любой рабочий"
-
-    /** Все блоки по порядку, включая закреплённый «Любой рабочий» в конце. */
-    fun withAny(d: AppData): List<PriorityBlock> = d.blocks + ANY
-
-    fun isAny(b: PriorityBlock) = b.id == ANY.id
 
     /** Серверы блока (только включённые, без проверки пинга). */
     fun candidates(b: PriorityBlock, d: AppData, usable: List<Profile>): List<Profile> {
-        if (isAny(b)) return usable
+        if (b === ANY) return usable
         return when (b.type) {
             BlockType.SUB_KEYWORDS -> usable.filter { it.subscriptionId == b.subscriptionId && matches(it, b.keywords) }
             BlockType.SUBSCRIPTION -> usable.filter { it.subscriptionId == b.subscriptionId }
@@ -31,6 +25,13 @@ object Blocks {
         }
     }
 
+    /** Разрешён ли сервер после изменения блоков, источников или сети. */
+    fun allows(d: AppData, usable: List<Profile>, mobile: Boolean, p: Profile, delay: Long?): Boolean =
+        d.blocks.any { b ->
+            skipReason(b, mobile) == null && (delay == null || passes(b, delay)) &&
+                candidates(b, d, usable).any { it.id == p.id }
+        }
+
     /** Пингу сервера разрешено участвовать в блоке? */
     fun passes(b: PriorityBlock, delay: Long?): Boolean =
         delay != null && delay > 0 && (b.maxPingMs == null || delay < b.maxPingMs)
@@ -40,7 +41,6 @@ object Blocks {
         if (b.mobileOnly && !mobile) "не мобильная сеть" else null
 
     fun title(b: PriorityBlock, d: AppData, all: List<Profile>): String {
-        if (isAny(b)) return ANY_TITLE
         val sub = d.subscriptions.firstOrNull { it.id == b.subscriptionId }?.name ?: "подписка не выбрана"
         val words = b.keywords.joinToString(", ").ifEmpty { "слова не заданы" }
         return when (b.type) {

@@ -9,8 +9,8 @@ import com.mkred.xrayclient.data.SelectionMode
 import com.mkred.xrayclient.data.SwitchKind
 import com.mkred.xrayclient.log.AppLog
 
-/** Решение селектора: на какой сервер перейти и почему. */
-data class Choice(val profile: Profile, val kind: SwitchKind, val reason: String)
+/** Нет решения — ничего не менять. Решение без профиля — применить запасное действие. */
+data class Choice(val profile: Profile?, val kind: SwitchKind, val reason: String)
 
 /**
  * Выбор сервера по режиму:
@@ -45,12 +45,12 @@ object ServerSelector {
         val choice = when (data.mode) {
             SelectionMode.MANUAL -> manual(current)
             SelectionMode.FASTEST -> fastest(current)
-            SelectionMode.PRIORITY -> priority(current, immediate)
+            SelectionMode.PRIORITY -> prioritize(data.blocks, mainUp, current, immediate, HashMap())
             // В режиме маршрутов сервер у каждого маршрута свой: pickRoutes
             SelectionMode.ROUTES -> null
         }
-        if (choice != null && choice.profile.id != current?.id) {
-            AppLog.i(TAG, "Режим ${data.mode}: «${current?.name}» → «${choice.profile.name}» (${choice.reason})")
+        if (choice != null && (choice.profile == null || choice.profile.id != current?.id)) {
+            AppLog.i(TAG, "Режим ${data.mode}: «${current?.name}» → «${choice.profile?.name ?: "нет серверов"}» (${choice.reason})")
             return choice
         }
         AppLog.d(TAG, "Режим ${data.mode}: остаёмся на «${current?.name}»")
@@ -114,19 +114,6 @@ object ServerSelector {
         fun reset() { block = null; count = 0 }
     }
 
-    /** Итог проверки блоков: [found] — есть ли рабочий сервер; [choice] — куда перейти (null — остаться). */
-    private class Prio(val found: Boolean, val choice: Choice?)
-
-    private suspend fun priority(current: Profile?, immediate: Boolean): Choice? {
-        val data = AppStore.data.value
-        val r = prioritize(Blocks.withAny(data), mainUp, current, immediate, HashMap())
-        if (r.found) return r.choice
-        // Ни одного рабочего: при работающем VPN остаёмся, при подключении пробуем первый
-        if (current != null) return null
-        val p = AppStore.usable.value.firstOrNull() ?: return null
-        return Choice(p, SwitchKind.CONNECT, "нет рабочих серверов, пробуем первый")
-    }
-
     /**
      * Блоки сверху вниз: первый блок с рабочим сервером, внутри — лучший.
      * Вверх по приоритету возвращаемся после [UP_CHECKS] проверок подряд.
@@ -138,7 +125,7 @@ object ServerSelector {
         current: Profile?,
         immediate: Boolean,
         delays: HashMap<String, Long>,
-    ): Prio {
+    ): Choice? {
         val data = AppStore.data.value
         val usable = AppStore.usable.value
         val url = data.testUrl
@@ -165,13 +152,16 @@ object ServerSelector {
                 break
             }
         }
-        val target = targetBest ?: return Prio(false, null)
+        val target = targetBest ?: run {
+            up.reset()
+            return Choice(null, if (current == null) SwitchKind.CONNECT else SwitchKind.FAIL, "нет рабочих серверов")
+        }
         val targetBlock = blocks[targetIdx]
-        val blockName = if (Blocks.isAny(targetBlock)) Blocks.ANY_TITLE else "блок ${targetIdx + 1}"
+        val blockName = "блок ${targetIdx + 1}"
 
         if (current == null) {
             up.reset()
-            return Prio(true, Choice(target, SwitchKind.CONNECT, blockName))
+            return Choice(target, SwitchKind.CONNECT, blockName)
         }
 
         // В каком блоке сейчас текущий сервер (первый подходящий по порядку)
@@ -182,7 +172,7 @@ object ServerSelector {
                 Blocks.passes(b, delays[current.id])
         }
 
-        val choice = when {
+        return when {
             // Текущий никуда не подходит (упал, исключён, не проходит условия) — сразу уходим
             currentIdx < 0 -> {
                 up.reset()
@@ -194,7 +184,7 @@ object ServerSelector {
             targetIdx < currentIdx -> {
                 if (immediate) {
                     up.reset()
-                    return Prio(true, Choice(target, SwitchKind.PRIORITY, "$blockName выше по приоритету"))
+                    return Choice(target, SwitchKind.PRIORITY, "$blockName выше по приоритету")
                 }
                 if (up.block == targetBlock.id) up.count++ else {
                     up.block = targetBlock.id
@@ -214,14 +204,13 @@ object ServerSelector {
                 betterInGroup(current, target, AppStore.delays.value + delays)
             }
         }
-        return Prio(true, choice)
     }
 
     /** Первый фоновый проход не меняет счётчики обычного мониторинга.
      * Даже в режиме «Самый быстрый» не подставляем первый сервер при полном отказе.
      */
     suspend fun verifyStart(blocks: List<PriorityBlock>, delays: HashMap<String, Long>): Profile? =
-        prioritize(blocks, UpState(), null, true, delays).choice?.profile
+        prioritize(blocks, UpState(), null, true, delays)?.profile
 
     // ---- маршруты ----
 
@@ -244,13 +233,9 @@ object ServerSelector {
         val out = ArrayList<RouteChoice>()
         for (r in routes) {
             val cur = current[r.id]
-            val res = prioritize(r.blocks, routeUp.getOrPut(r.id) { UpState() }, cur, immediate, delays)
-            when {
-                !res.found -> if (cur != null || r.id !in current) {
-                    out += RouteChoice(r, null, if (cur == null) SwitchKind.CONNECT else SwitchKind.FAIL, "нет рабочих серверов")
-                }
-                res.choice != null && res.choice.profile.id != cur?.id ->
-                    out += RouteChoice(r, res.choice.profile, res.choice.kind, res.choice.reason)
+            val choice = prioritize(r.blocks, routeUp.getOrPut(r.id) { UpState() }, cur, immediate, delays) ?: continue
+            if (r.id !in current || choice.profile?.id != cur?.id) {
+                out += RouteChoice(r, choice.profile, choice.kind, choice.reason)
             }
         }
         out.forEach { c ->
