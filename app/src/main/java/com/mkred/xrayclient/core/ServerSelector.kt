@@ -25,27 +25,16 @@ object ServerSelector {
     private const val MIN_GAIN_MS = 50
     private const val MIN_GAIN_RATIO = 0.7
 
-    /** Сколько проверок подряд блок выше должен быть рабочим, чтобы на него вернуться. */
-    private const val UP_CHECKS = 2
-
-    private val mainUp = UpState()
-
-    fun reset() {
-        mainUp.reset()
-        routeUp.clear()
-    }
-
     /**
      * @param current текущий сервер (null — первое подключение)
-     * @param immediate без ожидания подтверждения (смена настроек или сети)
      * @return новый выбор или null, если оставаться на текущем
      */
-    suspend fun pick(current: Profile?, immediate: Boolean = false): Choice? {
+    suspend fun pick(current: Profile?): Choice? {
         val data = AppStore.data.value
         val choice = when (data.mode) {
             SelectionMode.MANUAL -> manual(current)
             SelectionMode.FASTEST -> fastest(current)
-            SelectionMode.PRIORITY -> prioritize(data.blocks, mainUp, current, immediate, HashMap())
+            SelectionMode.PRIORITY -> prioritize(data.blocks, current, HashMap())
             // В режиме маршрутов сервер у каждого маршрута свой: pickRoutes
             SelectionMode.ROUTES -> null
         }
@@ -107,27 +96,17 @@ object ServerSelector {
 
     // ---- приоритет по блокам ----
 
-    /** Блок выше текущего, который ждёт подтверждения, и сколько раз подряд он был рабочим. */
-    private class UpState {
-        var block: String? = null
-        var count = 0
-        fun reset() { block = null; count = 0 }
-    }
-
     /**
      * Блоки сверху вниз: первый блок с рабочим сервером, внутри — лучший.
-     * Вверх по приоритету возвращаемся после [UP_CHECKS] проверок подряд.
      * [delays] — общий кэш замеров на один проход (маршруты делят его между собой).
      */
-    private suspend fun prioritize(
+    internal suspend fun prioritize(
         blocks: List<PriorityBlock>,
-        up: UpState,
         current: Profile?,
-        immediate: Boolean,
         delays: HashMap<String, Long>,
+        usable: List<Profile> = AppStore.usable.value,
     ): Choice? {
         val data = AppStore.data.value
-        val usable = AppStore.usable.value
         val url = data.testUrl
         val mobile = NetworkState.isMobile()
 
@@ -152,65 +131,32 @@ object ServerSelector {
                 break
             }
         }
-        val target = targetBest ?: run {
-            up.reset()
-            return Choice(null, if (current == null) SwitchKind.CONNECT else SwitchKind.FAIL, "нет рабочих серверов")
-        }
-        val targetBlock = blocks[targetIdx]
+        val target = targetBest
+            ?: return Choice(null, if (current == null) SwitchKind.CONNECT else SwitchKind.FAIL, "нет рабочих серверов")
         val blockName = "блок ${targetIdx + 1}"
 
-        if (current == null) {
-            up.reset()
-            return Choice(target, SwitchKind.CONNECT, blockName)
-        }
+        if (current == null) return Choice(target, SwitchKind.CONNECT, blockName)
 
         // В каком блоке сейчас текущий сервер (первый подходящий по порядку)
         if (current.id !in delays) measured(listOf(current))
-        val currentIdx = blocks.indexOfFirst { b ->
-            Blocks.skipReason(b, mobile) == null &&
-                Blocks.candidates(b, data, usable).any { it.id == current.id } &&
-                Blocks.passes(b, delays[current.id])
-        }
+        val currentIdx = Blocks.activeIndex(blocks, data, usable, mobile, current.id, delays)
 
         return when {
             // Текущий никуда не подходит (упал, исключён, не проходит условия) — сразу уходим
             currentIdx < 0 -> {
-                up.reset()
                 val failed = (delays[current.id] ?: -1) <= 0
                 Choice(target, if (failed) SwitchKind.FAIL else SwitchKind.SETTINGS,
                     if (failed) "не отвечал" else "не подходит под блоки")
             }
-            // Ожил блок выше — возвращаемся после нескольких проверок подряд
-            targetIdx < currentIdx -> {
-                if (immediate) {
-                    up.reset()
-                    return Choice(target, SwitchKind.PRIORITY, "$blockName выше по приоритету")
-                }
-                if (up.block == targetBlock.id) up.count++ else {
-                    up.block = targetBlock.id
-                    up.count = 1
-                }
-                if (up.count >= UP_CHECKS) {
-                    up.reset()
-                    Choice(target, SwitchKind.PRIORITY, "$blockName снова доступен")
-                } else {
-                    AppLog.i(TAG, "$blockName доступен (${up.count}/$UP_CHECKS), ждём подтверждения")
-                    null
-                }
-            }
-            // Тот же блок — правило «заметно быстрее»
-            else -> {
-                up.reset()
-                betterInGroup(current, target, AppStore.delays.value + delays)
-            }
+            targetIdx < currentIdx -> Choice(target, SwitchKind.PRIORITY, "$blockName выше по приоритету")
+            // Порог улучшения применяется только внутри одного блока.
+            else -> betterInGroup(current, target, AppStore.delays.value + delays)
         }
     }
 
-    /** Первый фоновый проход не меняет счётчики обычного мониторинга.
-     * Даже в режиме «Самый быстрый» не подставляем первый сервер при полном отказе.
-     */
+    /** Первый фоновый проход без подстановки непроверенного сервера. */
     suspend fun verifyStart(blocks: List<PriorityBlock>, delays: HashMap<String, Long>): Profile? =
-        prioritize(blocks, UpState(), null, true, delays)?.profile
+        prioritize(blocks, null, delays)?.profile
 
     // ---- маршруты ----
 
@@ -219,21 +165,18 @@ object ServerSelector {
      */
     data class RouteChoice(val route: AppRoute, val profile: Profile?, val kind: SwitchKind, val reason: String)
 
-    private val routeUp = HashMap<String, UpState>()
-
     /**
      * Выбор сервера для каждого маршрута по его блокам. Пинг меряется один раз на проход.
      * @param current текущий сервер каждого маршрута (нет ключа или null — не выбран или запасной вариант)
      * @return только маршруты, у которых выбор изменился
      */
-    suspend fun pickRoutes(current: Map<String, Profile?>, immediate: Boolean = false): List<RouteChoice> {
+    suspend fun pickRoutes(current: Map<String, Profile?>): List<RouteChoice> {
         val routes = AppStore.data.value.routes
-        routeUp.keys.retainAll(routes.map { it.id }.toSet())
         val delays = HashMap<String, Long>()
         val out = ArrayList<RouteChoice>()
         for (r in routes) {
             val cur = current[r.id]
-            val choice = prioritize(r.blocks, routeUp.getOrPut(r.id) { UpState() }, cur, immediate, delays) ?: continue
+            val choice = prioritize(r.blocks, cur, delays) ?: continue
             if (r.id !in current || choice.profile?.id != cur?.id) {
                 out += RouteChoice(r, choice.profile, choice.kind, choice.reason)
             }

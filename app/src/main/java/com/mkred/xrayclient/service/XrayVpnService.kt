@@ -175,7 +175,6 @@ class XrayVpnService : VpnService() {
 
         val data = AppStore.data.value
         AppLog.i(TAG, "Подключение: режим ${data.mode}, серверов ${AppStore.usable.value.size} из ${AppStore.profiles.value.size}")
-        ServerSelector.reset()
         routeTargets.clear()
         routeHistory.clear()
         val quick = QuickStart(data, AppStore.usable.value, NetworkState.isMobile())
@@ -501,7 +500,7 @@ class XrayVpnService : VpnService() {
     private suspend fun refreshRoutes() {
         val routes = AppStore.data.value.routes
         val known = HashMap(routeTargets.filterKeys { id -> routes.any { it.id == id } })
-        ServerSelector.pickRoutes(known, immediate = true).forEach { known[it.route.id] = it.profile }
+        ServerSelector.pickRoutes(known).forEach { known[it.route.id] = it.profile }
         routeTargets.clear()
         routes.forEach { routeTargets[it.id] = known[it.id] }
         AppLog.i(TAG, "Маршруты: ${routesSummary()}")
@@ -610,7 +609,7 @@ class XrayVpnService : VpnService() {
             rebuild()
             return
         }
-        val changes = ServerSelector.pickRoutes(HashMap(routeTargets), immediate = cause != null)
+        val changes = ServerSelector.pickRoutes(HashMap(routeTargets))
         applyChanges(changes, cause)
     }
 
@@ -694,8 +693,7 @@ class XrayVpnService : VpnService() {
     }
 
     /**
-     * @param cause null — плановая проверка; иначе причина внеплановой (настройки, сеть):
-     *              тогда переключаемся сразу, без ожидания подтверждения.
+     * @param cause null — плановая проверка; иначе причина внеплановой (настройки, сеть).
      */
     private suspend fun reselect(cause: String? = null) = lock.withLock {
         if (tun == null) return@withLock
@@ -720,7 +718,7 @@ class XrayVpnService : VpnService() {
         } else if (active == RouteFallback.DIRECT) {
             switchTo(null, SwitchKind.SETTINGS, "прямой доступ отключён")
         }
-        val choice = ServerSelector.pick(current, immediate = cause != null) ?: return@withLock
+        val choice = ServerSelector.pick(current) ?: return@withLock
         val latest = AppStore.data.value
         if (data.mode != latest.mode || data.blocks != latest.blocks || usable != AppStore.usable.value ||
             mobile != NetworkState.isMobile()) return@withLock

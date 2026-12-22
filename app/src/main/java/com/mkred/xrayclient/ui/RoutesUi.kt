@@ -367,7 +367,7 @@ private fun RouteEditorDialog(vm: MainViewModel, routeId: String, onClose: () ->
     var moved by remember { mutableStateOf<Pair<String, Int>?>(null) }
     var confirmDelete by remember { mutableStateOf(false) }
     val now = routeNow(r, vpn, all, delays)
-    val mobile = remember(data) { NetworkState.isMobile() }
+    val mobile = r.blocks.any { it.mobileOnly } && NetworkState.isMobile()
 
     /** Изменить маршрут по его текущему состоянию, а не по снимку на момент открытия окна. */
     fun upd(f: (AppRoute) -> AppRoute) {
@@ -450,12 +450,8 @@ private fun RouteEditorDialog(vm: MainViewModel, routeId: String, onClose: () ->
                 }
 
                 Label("Серверы, по порядку")
-                val activeIdx = (now as? RouteNow.Up)?.let {
-                    val sid = vpn.routeServers[r.id]
-                    r.blocks.indexOfFirst { b ->
-                        Blocks.skipReason(b, mobile) == null && Blocks.candidates(b, data, usable).any { p -> p.id == sid }
-                    }
-                } ?: -1
+                val currentId = if (now is RouteNow.Up) vpn.routeServers[r.id] else null
+                val activeIdx = Blocks.activeIndex(r.blocks, data, usable, mobile, currentId, delays)
                 if (r.blocks.isEmpty()) {
                     Text(
                         "Блоков нет — работает запасной вариант ниже.",
@@ -495,7 +491,7 @@ private fun RouteEditorDialog(vm: MainViewModel, routeId: String, onClose: () ->
                         Column(Modifier.weight(1f)) {
                             Text(Blocks.title(b, data, all), fontSize = T.t14, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             // Одна строка при любом состоянии, как у блоков «Приоритета»: высота одинаковая
-                            RouteBlockFoot(b, cands, delays, if (active) vpn.routeServers[r.id] else null)
+                            RouteBlockFoot(b, cands, delays, if (active) currentId else null)
                         }
                         if (canReorder) {
                             IconButton(

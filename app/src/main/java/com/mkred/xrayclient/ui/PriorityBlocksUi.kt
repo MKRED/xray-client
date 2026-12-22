@@ -75,9 +75,18 @@ private enum class BlockStatus(val label: String, val color: Color) {
     ACTIVE("АКТИВЕН", C.AccentText),
     OK("ГОТОВ", C.Muted),
     NO_WORKING("НЕТ РАБОЧИХ", C.Error),
+    OVER_LIMIT("ВНЕ ЛИМИТА", C.Error),
     NOT_TESTED("НЕ ПРОВЕРЕН", C.Muted),
     EMPTY("НЕТ СЕРВЕРОВ", C.Warn),
     SKIPPED("ПРОПУЩЕН · НЕ МОБИЛЬНАЯ СЕТЬ", C.Warn),
+}
+
+/** Вызывается, когда ни один кандидат не прошёл условия блока. */
+private fun unavailableStatus(cands: List<Profile>, delays: Map<String, Long>): BlockStatus = when {
+    cands.isEmpty() -> BlockStatus.EMPTY
+    cands.any { delays[it.id] == null } -> BlockStatus.NOT_TESTED
+    cands.any { (delays[it.id] ?: -1) > 0 } -> BlockStatus.OVER_LIMIT
+    else -> BlockStatus.NO_WORKING
 }
 
 /** Список блоков режима «Приоритет» (E1). */
@@ -91,7 +100,7 @@ fun PriorityBlocksList(vm: MainViewModel, modifier: Modifier) {
     var editing by remember { mutableStateOf<Pair<PriorityBlock, Boolean>?>(null) }
     var adding by remember { mutableStateOf(false) }
     val predicted by vm.predictedServer.collectAsStateWithLifecycle()
-    val mobile = remember(data) { NetworkState.isMobile() }
+    val mobile = data.blocks.any { it.mobileOnly } && NetworkState.isMobile()
     val listState = rememberLazyListState()
     // Последний перемещённый блок и номер нажатия: подсветка перезапускается на каждом нажатии
     var moved by remember { mutableStateOf<Pair<String, Int>?>(null) }
@@ -99,10 +108,7 @@ fun PriorityBlocksList(vm: MainViewModel, modifier: Modifier) {
     // После перестановки сразу показываем сервер, который выберет служба (см. MainViewModel.predictedServer)
     val curId = if (vpn.profileId != null) predicted ?: vpn.profileId else null
     val blocks = data.blocks
-    val activeIdx = blocks.indexOfFirst { b ->
-        curId != null && Blocks.skipReason(b, mobile) == null &&
-            Blocks.candidates(b, data, usable).any { it.id == curId }
-    }
+    val activeIdx = Blocks.activeIndex(blocks, data, usable, mobile, curId, delays)
 
     fun move(id: String, delta: Int) {
         // Список держится за позицию, а не за первый видимый блок — иначе при сдвиге верхнего блока вниз
@@ -122,10 +128,8 @@ fun PriorityBlocksList(vm: MainViewModel, modifier: Modifier) {
             val status = when {
                 Blocks.skipReason(b, mobile) != null -> BlockStatus.SKIPPED
                 i == activeIdx -> BlockStatus.ACTIVE
-                cands.isEmpty() -> BlockStatus.EMPTY
                 working.isNotEmpty() -> BlockStatus.OK
-                cands.all { delays[it.id] != null } -> BlockStatus.NO_WORKING
-                else -> BlockStatus.NOT_TESTED
+                else -> unavailableStatus(cands, delays)
             }
             val flash = moved?.takeIf { it.first == b.id }?.second ?: 0
             BlockCard(
@@ -166,7 +170,7 @@ fun PriorityBlocksList(vm: MainViewModel, modifier: Modifier) {
                 modifier = Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null, placementSpec = slideSpec).padding(bottom = 12.dp),
                 text = if (blocks.isEmpty()) "Пока блоков нет, сразу действует выбранный вариант."
                     else "Нажмите на блок, чтобы изменить или удалить его. " +
-                        "На блок выше возвращаемся после двух успешных проверок подряд.",
+                        "На блок выше возвращаемся при первой успешной проверке.",
                 fontSize = T.t12, lineHeight = T.t16, color = C.Muted,
             )
         }
@@ -259,10 +263,12 @@ private fun BlockCard(
                 Text("${index + 1}", fontWeight = FontWeight.Bold, fontSize = T.t14, color = if (active) C.Bg else C.Text)
             }
             Column(Modifier.weight(1f)) {
-                val typeLabel = block.type.title.uppercase()
+                val typeLabel = if (block.type == BlockType.SERVER) "СЕРВЕР" else block.type.title.uppercase()
                 // Всегда одна строка: на узком экране обрезается тип, а состояние видно целиком.
                 // У активного блока состояния нет — его и так видно по зелёной карточке
-                Row {
+                if (block.type == BlockType.SERVER && !active) {
+                    Text(status.label, fontSize = T.t11, fontWeight = FontWeight.SemiBold, color = status.color, maxLines = 1)
+                } else Row {
                     Text(typeLabel, fontSize = T.t11, fontWeight = FontWeight.SemiBold, color = status.color, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                     if (status != BlockStatus.ACTIVE) Text(" · ${status.label}", fontSize = T.t11, fontWeight = FontWeight.SemiBold, color = status.color, maxLines = 1, softWrap = false)
                 }
@@ -286,7 +292,8 @@ private fun BlockCard(
             block = block,
             cur = if (active) working.firstOrNull { it.id == activeId } else null,
             best = working.firstOrNull(),
-            servers = cands.size,
+            cands = cands,
+            delays = delays,
             working = working.size,
             status = status,
         )
@@ -299,13 +306,28 @@ private fun BlockCard(
  * и лучший пинг. Общая для блоков режима «Приоритет» и блоков маршрута.
  */
 @Composable
-private fun BlockFoot(block: PriorityBlock, cur: Profile?, best: Profile?, servers: Int, working: Int, status: BlockStatus) {
-    val cond = buildString {
-        block.maxPingMs?.let { append(" · пинг < $it мс") }
-        if (block.mobileOnly) append(" · мобильная сеть")
+private fun BlockFoot(
+    block: PriorityBlock,
+    cur: Profile?,
+    best: Profile?,
+    cands: List<Profile>,
+    delays: Map<String, Long>,
+    working: Int,
+    status: BlockStatus,
+) {
+    val servers = cands.size
+    val overLimit = status == BlockStatus.OVER_LIMIT
+    // Имя конкретного сервера уже есть в заголовке. Оставляем место для лимита и замера.
+    val single = block.type == BlockType.SERVER && servers == 1
+    if (single && status == BlockStatus.NO_WORKING) {
+        Text("Нет ответа", fontSize = T.t13, color = C.Error)
+        return
     }
     val left = androidx.compose.ui.text.buildAnnotatedString {
         when {
+            single && block.maxPingMs != null -> append("< ${block.maxPingMs} мс")
+            single && cur != null -> append("Активен")
+            single -> append("1 сервер")
             cur != null -> {
                 pushStyle(androidx.compose.ui.text.SpanStyle(color = C.Text, fontWeight = FontWeight.SemiBold)); append(cur.name); pop()
                 if (working > 1) append(" · ещё ${working - 1}")
@@ -313,12 +335,16 @@ private fun BlockFoot(block: PriorityBlock, cur: Profile?, best: Profile?, serve
             servers == 0 -> append("Ни один сервер не подходит")
             else -> append("${serversWord(servers)} · рабочих $working")
         }
-        append(cond)
+        if (!single && !overLimit) block.maxPingMs?.let { append(" · пинг < $it мс") }
+        if (block.mobileOnly) append(" · мобильная сеть")
     }
     val right: Pair<String, Color>? = when {
         cur != null -> metricText(cur) to C.AccentText
         servers == 0 -> null
+        single && overLimit -> delayText(delays[cands.single().id]) to C.Error
+        overLimit -> "пинг ≥ ${block.maxPingMs} мс" to C.Error
         status == BlockStatus.NO_WORKING -> "не отвечают" to C.Error
+        single && best != null -> metricText(best) to C.Muted
         best != null -> "лучший ${metricText(best)}" to C.Muted
         status == BlockStatus.NOT_TESTED -> "не проверен" to C.Muted
         else -> null
@@ -333,12 +359,8 @@ private fun BlockFoot(block: PriorityBlock, cur: Profile?, best: Profile?, serve
 @Composable
 internal fun RouteBlockFoot(block: PriorityBlock, cands: List<Profile>, delays: Map<String, Long>, curId: String?) {
     val working = cands.filter { Blocks.passes(block, delays[it.id]) }.sortedBy { delays[it.id] }
-    val status = when {
-        working.isNotEmpty() -> BlockStatus.OK
-        cands.isNotEmpty() && cands.all { delays[it.id] != null } -> BlockStatus.NO_WORKING
-        else -> BlockStatus.NOT_TESTED
-    }
-    BlockFoot(block, working.firstOrNull { it.id == curId } ?: cands.firstOrNull { it.id == curId }, working.firstOrNull(), cands.size, working.size, status)
+    val status = if (working.isNotEmpty()) BlockStatus.OK else unavailableStatus(cands, delays)
+    BlockFoot(block, working.firstOrNull { it.id == curId }, working.firstOrNull(), cands, delays, working.size, status)
 }
 
 private fun serversWord(n: Int): String {

@@ -36,6 +36,23 @@ object Blocks {
     fun passes(b: PriorityBlock, delay: Long?): Boolean =
         delay != null && delay > 0 && (b.maxPingMs == null || delay < b.maxPingMs)
 
+    /** Первый блок, где текущий сервер проходит те же условия, что и при выборе. */
+    fun activeIndex(
+        blocks: List<PriorityBlock>,
+        data: AppData,
+        usable: List<Profile>,
+        mobile: Boolean,
+        currentId: String?,
+        delays: Map<String, Long>,
+    ): Int {
+        if (currentId == null) return -1
+        val delay = delays[currentId] ?: return -1
+        return blocks.indexOfFirst { b ->
+            skipReason(b, mobile) == null && passes(b, delay) &&
+                candidates(b, data, usable).any { it.id == currentId }
+        }
+    }
+
     /** Почему блок сейчас пропускается целиком (условие сети), или null. */
     fun skipReason(b: PriorityBlock, mobile: Boolean): String? =
         if (b.mobileOnly && !mobile) "не мобильная сеть" else null
