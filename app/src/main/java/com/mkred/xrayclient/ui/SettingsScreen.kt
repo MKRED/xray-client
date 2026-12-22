@@ -623,11 +623,13 @@ fun SettingsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
             Text("Обновления", fontWeight = FontWeight.SemiBold)
             Text("Установлена версия ${BuildConfig.VERSION_NAME}", fontSize = T.t13, color = C.Muted)
             Text(remember { XrayCore.version() }, fontSize = T.t12, color = C.Muted)
-            OutlinedButton(
-                onClick = { vm.checkUpdate() },
-                enabled = !checking && updateState == UpdateState.Idle,
-                modifier = Modifier.fillMaxWidth(),
-            ) { Text(if (checking && updateState == UpdateState.Idle) "Проверяю…" else "Проверить обновления") }
+            if (updateState == UpdateState.Idle) {
+                OutlinedButton(
+                    onClick = { vm.checkUpdate() },
+                    enabled = !checking,
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text(if (checking) "Проверяю…" else "Проверить обновления") }
+            }
             if (update != null || updateState != UpdateState.Idle) {
                 androidx.compose.material3.HorizontalDivider(color = C.Border)
                 UpdateAction(vm, offer, updateState)

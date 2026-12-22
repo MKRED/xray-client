@@ -275,13 +275,25 @@ internal fun UpdateAction(
 ) {
     when (state) {
         is UpdateState.Installing -> {
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (state.awaitingConfirmation) {
+                    Icon(Icons.Clock, contentDescription = null, tint = C.Muted, modifier = Modifier.size(18.dp))
+                } else {
+                    CircularProgressIndicator(Modifier.size(18.dp), color = C.Muted, strokeWidth = 2.dp)
+                }
+                Text(
+                    if (state.awaitingConfirmation) "Подтвердите установку в Android" else "Идёт установка…",
+                    fontSize = T.t14, color = C.Text, modifier = Modifier.weight(1f),
+                )
+            }
             if (state.awaitingConfirmation) {
-                Text("Подтвердите установку в окне Android", color = C.AccentText, fontWeight = FontWeight.SemiBold)
                 androidx.compose.material3.TextButton(onClick = { vm.cancelPendingInstall(state.sessionId) }) {
                     Text("Отменить установку", color = C.Text)
                 }
-            } else {
-                Text("Обновление передано установщику Android", color = C.AccentText, fontWeight = FontWeight.SemiBold)
             }
             return
         }
