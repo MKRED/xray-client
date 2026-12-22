@@ -14,8 +14,7 @@ import (
 
 // Переключение серверов без перезапуска ядра, как в Windows-клиенте.
 // Все серверы — исходящие в одном ядре, правила ведут на балансировщик,
-// а сервер выбирается как его цель. Решение принимается при открытии
-// соединения, поэтому уже открытые соединения остаются на прежнем сервере.
+// обработчик которого управляет только соединениями своего маршрута.
 
 var errStopped = errors.New("ядро остановлено")
 
@@ -28,34 +27,38 @@ func (c *Core) running() (*core.Instance, error) {
 	return c.inst, nil
 }
 
-// Use направляет новые соединения балансировщика balancer на исходящий target.
+// Use сначала меняет выход, затем завершает соединения старой цели.
 func (c *Core) Use(balancer, target string) error {
-	inst, err := c.running()
-	if err != nil {
-		return err
+	_, err := c.SwitchTarget(balancer, target)
+	return err
+}
+
+// SwitchTarget возвращает отдельный счётчик, при повторном выборе — nil.
+func (c *Core) SwitchTarget(balancer, target string) (*Closure, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.inst == nil {
+		return nil, errStopped
 	}
-	if !hasHandler(inst, target) {
-		return fmt.Errorf("нет исходящего %s", target)
+	r := c.balancers[balancer]
+	if r == nil {
+		return nil, fmt.Errorf("нет балансировщика %s", balancer)
 	}
-	o, ok := inst.GetFeature(routing.RouterType()).(routing.BalancerOverrider)
-	if !ok {
-		return errors.New("маршрутизатор не поддерживает выбор цели")
+	h := manager(c.inst).GetHandler(target)
+	if _, internal := h.(*routeOutbound); h == nil || internal {
+		return nil, fmt.Errorf("нет исходящего %s", target)
 	}
-	return o.SetOverrideTarget(balancer, target)
+	return r.switchTo(h), nil
 }
 
 // Current — текущая цель балансировщика или "", если она не задана.
 func (c *Core) Current(balancer string) string {
-	inst, err := c.running()
-	if err != nil {
-		return ""
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if r := c.balancers[balancer]; r != nil {
+		return r.current()
 	}
-	o, ok := inst.GetFeature(routing.RouterType()).(routing.BalancerOverrider)
-	if !ok {
-		return ""
-	}
-	t, _ := o.GetOverrideTarget(balancer)
-	return t
+	return ""
 }
 
 // HasOutbound — есть ли в ядре исходящий с таким тегом.
@@ -79,22 +82,60 @@ func (c *Core) AddOutbound(config string) error {
 	if err != nil {
 		return fmt.Errorf("исходящий %s: %w", oc.Tag, err)
 	}
-	if hasHandler(inst, oc.Tag) {
-		_ = manager(inst).RemoveHandler(context.Background(), oc.Tag)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.inst != inst {
+		return errStopped
 	}
-	return core.AddOutboundHandler(inst, built)
-}
-
-// RemoveOutbound убирает исходящий. Открытые через него соединения не закрываются.
-func (c *Core) RemoveOutbound(tag string) error {
-	inst, err := c.running()
-	if err != nil {
+	m := manager(inst)
+	old := m.GetHandler(oc.Tag)
+	if _, internal := old.(*routeOutbound); internal {
+		return errors.New("служебный исходящий маршрута")
+	}
+	if old != nil {
+		if err := m.RemoveHandler(context.Background(), oc.Tag); err != nil {
+			return err
+		}
+	}
+	if err := core.AddOutboundHandler(inst, built); err != nil {
+		if old != nil {
+			_ = m.AddHandler(context.Background(), old)
+		}
 		return err
 	}
-	if !hasHandler(inst, tag) {
+	if old != nil {
+		c.replaceTarget(oc.Tag, m.GetHandler(oc.Tag))
+	}
+	return nil
+}
+
+// RemoveOutbound отключает маршруты, у которых удалён действующий выход.
+func (c *Core) RemoveOutbound(tag string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.inst == nil {
+		return errStopped
+	}
+	m := manager(c.inst)
+	if _, internal := m.GetHandler(tag).(*routeOutbound); internal {
+		return errors.New("служебный исходящий маршрута")
+	}
+	if !hasHandler(c.inst, tag) {
 		return nil
 	}
-	return manager(inst).RemoveHandler(context.Background(), tag)
+	if err := m.RemoveHandler(context.Background(), tag); err != nil {
+		return err
+	}
+	c.replaceTarget(tag, nil)
+	return nil
+}
+
+func (c *Core) replaceTarget(tag string, next outbound.Handler) {
+	for _, r := range c.balancers {
+		if r.current() == tag {
+			r.switchTo(next)
+		}
+	}
 }
 
 func router(inst *core.Instance) routing.Router {

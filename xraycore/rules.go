@@ -8,6 +8,8 @@ import (
 
 	"github.com/xtls/xray-core/common/geodata"
 	"github.com/xtls/xray-core/common/serial"
+	"github.com/xtls/xray-core/core"
+	"github.com/xtls/xray-core/features/outbound"
 	"github.com/xtls/xray-core/infra/conf"
 )
 
@@ -15,9 +17,25 @@ import (
 // Решение о маршруте принимается при открытии соединения, поэтому уже открытые
 // соединения новые правила не затрагивают: они живут, пока не закроются сами.
 
+type balancerSpec struct {
+	Tag      string   `json:"tag"`
+	Selector []string `json:"selector"`
+}
+
+// В forVpn селектор содержит точную начальную цель. До первого Use
+// соединения тоже должны принадлежать своему маршруту.
+func (b balancerSpec) bind(inst *core.Instance) (*routeOutbound, error) {
+	m := manager(inst)
+	var target outbound.Handler
+	if len(b.Selector) == 1 {
+		target = m.GetHandler(b.Selector[0])
+	}
+	return bindRoute(m, router(inst), b.Tag, target)
+}
+
 // tagRules проставляет каждому правилу раздела routing свой ruleTag (g<gen>-<номер>),
 // чтобы потом снять его по тегу, и возвращает теги правил и балансировщиков.
-func tagRules(config string, gen int) (string, []string, []string, error) {
+func tagRules(config string, gen int) (string, []string, []balancerSpec, error) {
 	var root map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(config), &root); err != nil {
 		return "", nil, nil, fmt.Errorf("конфиг: %w", err)
@@ -38,7 +56,7 @@ func tagRules(config string, gen int) (string, []string, []string, error) {
 	return string(out), tags, bals, nil
 }
 
-func tagRouting(raw json.RawMessage, gen int) (json.RawMessage, []string, []string, error) {
+func tagRouting(raw json.RawMessage, gen int) (json.RawMessage, []string, []balancerSpec, error) {
 	var routing map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &routing); err != nil {
 		return nil, nil, nil, fmt.Errorf("routing: %w", err)
@@ -54,17 +72,11 @@ func tagRouting(raw json.RawMessage, gen int) (json.RawMessage, []string, []stri
 		tags[i] = "g" + strconv.Itoa(gen) + "-" + strconv.Itoa(i)
 		r["ruleTag"] = tags[i]
 	}
-	var bals []struct {
-		Tag string `json:"tag"`
-	}
+	var bals []balancerSpec
 	if b, ok := routing["balancers"]; ok {
 		if err := json.Unmarshal(b, &bals); err != nil {
 			return nil, nil, nil, fmt.Errorf("balancers: %w", err)
 		}
-	}
-	balTags := make([]string, 0, len(bals))
-	for _, b := range bals {
-		balTags = append(balTags, b.Tag)
 	}
 	r, err := json.Marshal(rules)
 	if err != nil {
@@ -72,7 +84,7 @@ func tagRouting(raw json.RawMessage, gen int) (json.RawMessage, []string, []stri
 	}
 	routing["rules"] = r
 	out, err := json.Marshal(routing)
-	return out, tags, balTags, err
+	return out, tags, bals, err
 }
 
 // SetRouting заменяет все правила маршрутизации работающего ядра на ходу.
@@ -109,11 +121,13 @@ func (c *Core) SetRouting(routing string) error {
 		}
 	}
 	fresh := make([]map[string]any, 0, len(all))
-	var freshTags []string
+	var freshSpecs []balancerSpec
 	for i, b := range all {
-		if !c.balancers[bals[i]] {
+		if c.balancers[bals[i].Tag] == nil {
+			// До привязки обработчика не выпускаем трафик по случайному серверу.
+			b["selector"] = []string{"block"}
 			fresh = append(fresh, b)
-			freshTags = append(freshTags, bals[i])
+			freshSpecs = append(freshSpecs, bals[i])
 		}
 	}
 	cfg := map[string]any{"rules": json.RawMessage(routingMap["rules"])}
@@ -139,11 +153,15 @@ func (c *Core) SetRouting(routing string) error {
 	if err := r.AddRule(serial.ToTypedMessage(built), true); err != nil {
 		return fmt.Errorf("правила: %w", err)
 	}
+	for _, b := range freshSpecs {
+		h, err := b.bind(inst)
+		if err != nil {
+			return err
+		}
+		c.balancers[b.Tag] = h
+	}
 	for _, t := range c.ruleTags {
 		_ = r.RemoveRule(t)
-	}
-	for _, t := range freshTags {
-		c.balancers[t] = true
 	}
 	c.gen, c.ruleTags = gen, tags
 	return nil

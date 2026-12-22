@@ -409,7 +409,7 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         AppStore.setRestRoute(id)
         if (data.value.mode != SelectionMode.ROUTES) return
         // С одного маршрута на другой — в туннеле те же приложения, меняется только цель
-        // балансировщика: на ходу, без обрыва соединений. Напрямую ↔ маршрут меняет список
+        // балансировщика остальных приложений. Напрямую ↔ маршрут меняет список
         // приложений VPN, тут без пересоздания интерфейса не обойтись.
         if (old != null && id != null) XrayVpnService.reselect(app) else XrayVpnService.retunnel(app)
     }

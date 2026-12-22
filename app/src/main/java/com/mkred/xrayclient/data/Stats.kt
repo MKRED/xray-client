@@ -46,7 +46,27 @@ data class SwitchEvent(
     val kind: SwitchKind,
     val reason: String,
     val routeName: String? = null,
-)
+    // null у старых записей, подключений и проверок без смены сервера.
+    val connections: Int? = null,
+    val closed: Int = 0,
+) {
+    internal fun toJson(): JSONObject = JSONObject()
+        .put("ts", ts).put("from", from ?: "").put("to", to)
+        .put("kind", kind.name).put("reason", reason).put("routeName", routeName)
+        .put("connections", connections).put("closed", connections?.let { closed })
+
+    companion object {
+        internal fun fromJson(x: JSONObject): SwitchEvent {
+            val total = x.optInt("connections", -1).takeIf { it >= 0 }
+            return SwitchEvent(
+                x.getLong("ts"), x.optString("from").ifEmpty { null }, x.getString("to"),
+                runCatching { SwitchKind.valueOf(x.getString("kind")) }.getOrDefault(SwitchKind.SETTINGS),
+                x.optString("reason"), x.optString("routeName").ifEmpty { null },
+                total, x.optInt("closed", 0).coerceIn(0, total ?: 0),
+            )
+        }
+    }
+}
 
 data class Traffic(val down: Long = 0, val up: Long = 0) {
     operator fun plus(o: Traffic) = Traffic(down + o.down, up + o.up)
@@ -62,7 +82,7 @@ object Stats {
     private const val PING_POINTS = 120
     private const val BUCKET_DAYS = 7
     private const val TRAFFIC_DAYS = 62
-    internal const val SWITCH_EVENTS = 100
+    private const val SWITCH_EVENTS = 100
 
     private lateinit var file: File
     private val lock = Any()
@@ -122,66 +142,47 @@ object Stats {
 
     // Накопитель: время и трафик по серверу/дню копятся в простых полях и переносятся
     // в списки раз в 10 с (или при смене сервера, часа, дня), а не пересоздают их каждую секунду.
-    private var pId: String? = null
-    private var pHour = 0L
     private var pDay = ""
-    private var pSeconds = 0
-    private var pDown = 0L
-    private var pUp = 0L
     private var pDayDown = 0L
     private var pDayUp = 0L
     private var lastFlush = 0L
     private const val FLUSH_MS = 10_000L
 
-    /**
-     * Байты через прокси за прошедшие [seconds] секунд и текущий сервер.
-     * Сервис вызывает раз в секунду, при выключенном экране — раз в 5 секунд.
-     */
-    fun addTraffic(
-        down: Long, up: Long, serverId: String?, serverName: String?, seconds: Int = 1, ts: Long = System.currentTimeMillis(),
-    ): Unit = synchronized(lock) {
-        val n = seconds.coerceAtLeast(1)
-        // График скорости — по секундам: при редком опросе кладём среднее
-        val avg = SpeedSample(ts, down / n, up / n)
-        _speed.value = (_speed.value + List(n.coerceAtMost(SPEED_POINTS)) { avg }).takeLast(SPEED_POINTS)
-        if (down != 0L || up != 0L) _session.value = _session.value + Traffic(down, up)
-
-        val hour = ts / 3_600_000L * 3_600_000L
-        val d = day(ts)
-        if (serverId != pId || hour != pHour || d != pDay) flushPending()
-        serverName?.let { if (serverId != null) names[serverId] = it }
-        pId = serverId; pHour = hour; pDay = d
-        if (serverId != null) { pSeconds += n; pDown += down; pUp += up }
-        pDayDown += down; pDayUp += up
-        if (ts - lastFlush >= FLUSH_MS) flushPending()
-    }
-
-    /** Сервер маршрута за секунды опроса: [active] — на нём сейчас маршрут (время копится, если был трафик). */
-    class ServerTick(val id: String, val name: String, val down: Long, val up: Long, val active: Boolean)
-
-    // Маршруты: несколько серверов сразу — у каждого свои время и трафик
+    data class ServerTick(val id: String, val name: String, val down: Long, val up: Long, val active: Boolean)
     private val pServers = HashMap<String, LongArray>()
     private var pServersHour = 0L
 
-    /**
-     * Режим «Маршруты»: трафик — тому серверу, через который он реально прошёл, время —
-     * серверу маршрута только за опросы, когда через него шёл трафик приложений. Серверов
-     * сразу несколько, и если давать время каждому каждую секунду, за сутки набегает больше
-     * 24 часов. Пинги и тесты скорости ядро уже вычло из счётчиков (xraycore QueryTraffic).
-     * Общий трафик, график и итог за день
-     * считает [addTraffic] (с serverId = null).
-     */
-    fun addServers(ticks: List<ServerTick>, seconds: Int, ts: Long = System.currentTimeMillis()): Unit = synchronized(lock) {
+    /** Сессия, день и серверы получают один и тот же снимок. Нулевой интервал
+     * забирает последние байты перед остановкой без лишней секунды на графике. */
+    fun addTraffic(
+        ticks: List<ServerTick>, seconds: Int, ts: Long = System.currentTimeMillis(),
+    ): Traffic = synchronized(lock) {
         val hour = ts / 3_600_000L * 3_600_000L
-        if (hour != pServersHour) flushServers()
+        val d = day(ts)
+        if (hour != pServersHour || d != pDay) flushPending()
         pServersHour = hour
-        val n = seconds.coerceAtLeast(1)
+        pDay = d
+        var down = 0L
+        var up = 0L
         ticks.forEach { t ->
             names[t.id] = t.name
             val a = pServers.getOrPut(t.id) { LongArray(3) }
-            if (t.active && t.down + t.up > 0) a[0] += n.toLong()
-            a[1] += t.down; a[2] += t.up
+            if (t.active) a[0] += seconds.toLong()
+            a[1] += t.down
+            a[2] += t.up
+            down += t.down
+            up += t.up
         }
+        if (seconds > 0) {
+            val avg = SpeedSample(ts, down / seconds, up / seconds)
+            _speed.value = (_speed.value + List(seconds.coerceAtMost(SPEED_POINTS)) { avg }).takeLast(SPEED_POINTS)
+        }
+        val total = Traffic(down, up)
+        if (total.total > 0) _session.value = _session.value + total
+        pDayDown += down
+        pDayUp += up
+        if (ts - lastFlush >= FLUSH_MS) flushPending()
+        total
     }
 
     private fun flushServers() {
@@ -193,14 +194,12 @@ object Stats {
     private fun flushPending() {
         flushServers()
         lastFlush = System.currentTimeMillis()
-        val id = pId
-        if (id != null && pSeconds > 0) addUsage(id, pSeconds, pDown, pUp, pHour)
         if (pDayDown != 0L || pDayUp != 0L) {
             val t = Traffic(pDayDown, pDayUp)
             _daily.value = (_daily.value + (pDay to ((_daily.value[pDay] ?: Traffic()) + t)))
                 .entries.sortedBy { it.key }.takeLast(TRAFFIC_DAYS).associate { it.key to it.value }
         }
-        pSeconds = 0; pDown = 0; pUp = 0; pDayDown = 0; pDayUp = 0
+        pDayDown = 0; pDayUp = 0
     }
 
     private fun addUsage(id: String, seconds: Int, down: Long, up: Long, hour: Long) {
@@ -251,9 +250,34 @@ object Stats {
 
     fun recordSwitch(e: SwitchEvent) {
         synchronized(lock) { _switches.value = (listOf(e) + _switches.value).take(SWITCH_EVENTS) }
-        val label = e.routeName?.let { "Маршрут «$it»" } ?: "Переключение"
-        AppLog.i("Stats", "$label: ${e.from ?: "—"} → ${e.to} (${e.reason})")
+        val label = when (e.kind) {
+            SwitchKind.CONNECT -> "Подключение"
+            SwitchKind.NETWORK -> "Проверка без переключения"
+            else -> e.routeName?.let { "Маршрут «$it»" } ?: "Переключение"
+        }
+        val count = e.connections?.let { " · закрыто соединений ${e.closed} из $it · событие ${e.ts}" }.orEmpty()
+        val target = e.from?.let { "$it → ${e.to}" } ?: e.to
+        AppLog.i("Stats", "$label · $target (${e.reason})$count")
         save()
+    }
+
+    // Два перехода могут совпасть даже по времени. Меняем только исходную
+    // запись и не возвращаем удалённую обратно в историю.
+    fun confirmClosed(event: SwitchEvent, closed: Int): SwitchEvent? {
+        val updated = synchronized(lock) {
+            val list = _switches.value
+            val i = list.indexOfFirst { it === event }
+            if (i < 0) return null
+            val next = event.copy(closed = closed)
+            _switches.value = list.toMutableList().also { it[i] = next }
+            next
+        }
+        if (closed == event.connections) {
+            val route = event.routeName?.let { " · маршрут «$it»" }.orEmpty()
+            AppLog.i("Stats", "Закрыто соединений $closed из $closed$route · событие ${event.ts}")
+        }
+        save()
+        return updated
     }
 
     fun clear() {
@@ -261,7 +285,7 @@ object Stats {
             _daily.value = emptyMap(); _pings.value = emptyMap(); _buckets.value = emptyList()
             _switches.value = emptyList(); _session.value = Traffic(); _speed.value = emptyList()
             _usage.value = emptyList(); names.clear(); _speeds.value = emptyMap(); pServers.clear()
-            pSeconds = 0; pDown = 0; pUp = 0; pDayDown = 0; pDayUp = 0
+            pDayDown = 0; pDayUp = 0
         }
         save()
     }
@@ -296,9 +320,8 @@ object Stats {
         })
         put("names", JSONObject(names as Map<*, *>))
         put("switches", JSONArray().apply {
-            _switches.value.forEach {
-                put(JSONObject().put("ts", it.ts).put("from", it.from ?: "").put("to", it.to)
-                    .put("kind", it.kind.name).put("reason", it.reason).put("routeName", it.routeName))
+            _switches.value.forEach { e ->
+                put(e.toJson())
             }
         })
     }
@@ -336,12 +359,7 @@ object Stats {
         o.optJSONObject("names")?.let { n -> n.keys().forEach { k -> names[k] = n.getString(k) } }
         o.optJSONArray("switches")?.let { a ->
             _switches.value = (0 until a.length()).map {
-                val x = a.getJSONObject(it)
-                SwitchEvent(
-                    x.getLong("ts"), x.optString("from").ifEmpty { null }, x.getString("to"),
-                    runCatching { SwitchKind.valueOf(x.getString("kind")) }.getOrDefault(SwitchKind.SETTINGS),
-                    x.optString("reason"), x.optString("routeName").ifEmpty { null },
-                )
+                SwitchEvent.fromJson(a.getJSONObject(it))
             }
         }
     }

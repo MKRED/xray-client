@@ -22,16 +22,21 @@ object XrayConfig {
 
     /** Одинаковые цели до открытия TUN в ядре и при последующих переключениях. */
     fun routeTags(data: AppData, selected: Map<String, Profile?>): Map<String, String> = buildMap {
-        val rest = data.routes.firstOrNull { it.id == data.restRouteId }
         for (route in data.routes) {
             put(routeTag(route.id), mainTag(selected[route.id], route.fallback))
         }
-        // При прямом обходе остальных в TUN попадают только приложения маршрутов.
+        for ((alias, id) in routeAliases(data, selected)) {
+            put(alias, id?.let { getValue(routeTag(it)) } ?: "direct")
+        }
+    }
+
+    /** Эти входы используют сервер маршрута, поэтому их сеансы нужно
+     * учитывать в том же переключении, даже если у соседей такой же сервер. */
+    fun routeAliases(data: AppData, selected: Map<String, Profile?>): Map<String, String?> {
+        val rest = data.routes.firstOrNull { it.id == data.restRouteId }
         val other = rest ?: data.routes.firstOrNull { it.apps.isNotEmpty() }
-        put(REST, other?.let { getValue(routeTag(it.id)) } ?: "direct")
-        // Локальный прокси самого приложения.
         val main = rest?.takeIf { selected[it.id] != null } ?: data.routes.firstOrNull { selected[it.id] != null }
-        put(BALANCER, main?.let { getValue(routeTag(it.id)) } ?: "direct")
+        return mapOf(REST to other?.id, BALANCER to main?.id)
     }
 
     /** Тег балансировщика маршрута: его цель — сервер маршрута, «block» или «direct». */
@@ -62,10 +67,8 @@ object XrayConfig {
 
     /**
      * Полный конфиг для работы VPN: TUN-вход → балансировщик → один из серверов.
-     * В ядро загружаются сразу все серверы, переключение — смена цели балансировщика,
-     * без перезапуска ядра и без обрыва открытых соединений.
-     */
-    /**
+     * При смене цели балансировщика закрываются только соединения его прежней цели.
+     *
      * @param localPort порт локального HTTP-прокси для запросов самого приложения
      *                  (обновления, подписки): приложение исключено из туннеля.
      */

@@ -49,7 +49,9 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import xraycore.Closure
 import xraycore.Core
+import xraycore.Shutdown
 
 class XrayVpnService : VpnService() {
 
@@ -111,6 +113,9 @@ class XrayVpnService : VpnService() {
     private var routing = false
     /** Сервер каждого маршрута по порядку маршрутов; null — рабочих нет, действует запасной вариант. */
     private val routeHistory = RouteHistory()
+    private var trafficByServer = ServerTraffic()
+    private var aliases = emptyMap<String, String?>()
+    private var activeTags = emptyMap<String, String>()
     private val routeTargets = LinkedHashMap<String, Profile?>()
     /** Трафик по исходящим с прошлой сводки (маршруты): тег → (отправлено, получено). */
     private val tagTraffic = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, Long>>()
@@ -384,10 +389,10 @@ class XrayVpnService : VpnService() {
         val fresh = runCatching { establish() }
             .onFailure { AppLog.e(TAG, "establish()", it) }
             .getOrNull() ?: return
-        stopCore()
+        val stopped = stopCore()
         val old = tun
         tun = fresh
-        startCore(p)
+        startCore(p, stopped = stopped)
         runCatching { old?.close() }
     }
 
@@ -399,11 +404,16 @@ class XrayVpnService : VpnService() {
         p: Profile?,
         changes: List<ServerSelector.RouteChoice> = emptyList(),
         cause: String? = null,
+        stopped: Shutdown? = null,
     ): Boolean {
         val fd = tun?.fd ?: return false
         val c = controller ?: return false
         val d = AppStore.data.value
         val routes = d.mode == SelectionMode.ROUTES && AppUids.supported
+        val oldAliases = aliases
+        val oldTags = activeTags
+        val oldMode = routing
+        val before = if (routing) routeHistory.summary() else current?.name ?: VpnStateHolder.state.value.priorityFallback?.title
         val fallback = if (d.mode == SelectionMode.PRIORITY) d.priorityFallback else RouteFallback.BLOCK
         return try {
             val chosen = listOfNotNull(p) + routeTargets.values.filterNotNull()
@@ -433,6 +443,9 @@ class XrayVpnService : VpnService() {
                 routing = routes
                 try {
                     targets.forEach { (balancer, tag) -> c.use(balancer, tag) }
+                    activeTags = targets
+                    trafficByServer = ServerTraffic().apply { select(chosen) }
+                    aliases = if (routes) XrayConfig.routeAliases(d, routeTargets) else emptyMap()
                 } catch (e: Exception) {
                     runCatching { c.stop() }
                     throw e
@@ -442,7 +455,19 @@ class XrayVpnService : VpnService() {
             Net.proxyPort = localPort
             AppLog.i(TAG, "Ядро запущено")
             markConnected(p, fallback.takeIf { !routes && p == null })
-            recordRoutes(d, changes, cause)
+            // При смене состава приложений Android требует новый интерфейс.
+            // Из отчётов остановленного ядра берём только изменившиеся цели.
+            val reports = if (stopped == null) emptyMap() else oldTags.mapNotNull { (key, tag) ->
+                if (oldMode == routes && targets[key] == tag) null else stopped.report(key)?.let { key to it }
+            }.toMap()
+            if (stopped != null && (oldMode != routes || !routes && reports.isNotEmpty())) {
+                recordRoutes(d, changes, cause)
+                val after = if (routes) routeHistory.summary() else p?.name ?: fallback.title
+                recordSwitch(SwitchEvent(System.currentTimeMillis(), before, after, SwitchKind.SETTINGS,
+                    if (oldMode != routes) "Изменён режим выбора" else "Обновлены настройки"), reports.values.toList())
+            } else {
+                recordRoutes(d, changes, cause, reports, oldAliases)
+            }
             true
         } catch (e: Exception) {
             AppLog.e(TAG, "Ядро не запустилось: ${e.message}", e)
@@ -494,18 +519,74 @@ class XrayVpnService : VpnService() {
         route(AppStore.data.value.restRouteId)?.let { routeTargets[it.id] }
             ?: routeTargets.values.firstOrNull { it != null }
 
-    private fun recordRoutes(data: AppData, changes: List<ServerSelector.RouteChoice>, cause: String?) {
-        if (!routing) return routeHistory.clear()
-        routeHistory.confirmed(data.routes, routeTargets, changes, cause).forEach(Stats::recordSwitch)
+    private fun recordSwitch(event: SwitchEvent, reports: List<Closure>) {
+        val total = reports.sumOf { it.total() }
+        var row = event.copy(connections = total, closed = reports.sumOf { it.closed() })
+        Stats.recordSwitch(row)
+        if (row.closed == total) return
+        // Xray завершает старые сеансы асинхронно. В ожидании не держим coreLock.
+        scope.launch {
+            var interval = 25L
+            try {
+                while (isActive && row.closed < total) {
+                    delay(interval)
+                    val closed = reports.sumOf { it.closed() }
+                    if (closed != row.closed) row = Stats.confirmClosed(row, closed) ?: return@launch
+                    interval = (interval * 2).coerceAtMost(1_000L)
+                }
+            } finally {
+                // Службу могли остановить во время delay сразу после смены цели.
+                val closed = reports.sumOf { it.closed() }
+                if (closed != row.closed) Stats.confirmClosed(row, closed)
+            }
+        }
     }
 
-    private fun applyRouteTargets(c: Core, data: AppData) {
+    private fun recordRoutes(
+        data: AppData, changes: List<ServerSelector.RouteChoice>, cause: String?,
+        reports: Map<String, Closure> = emptyMap(), oldAliases: Map<String, String?> = emptyMap(),
+    ) {
+        if (!routing) return routeHistory.clear()
+        val oldNames = oldAliases.mapValues { routeHistory.label(it.value) }
+        val events = routeHistory.confirmed(data.routes, routeTargets, changes, cause)
+        val groups = reports.toMutableMap()
+        for ((id, event) in events) {
+            val batch = mutableListOf<Closure>()
+            groups.remove(XrayConfig.routeTag(id))?.let(batch::add)
+            for ((alias, owner) in oldAliases) {
+                // При восстановлении у локального прокси могло не быть сервера.
+                val affected = owner?.takeIf { it in events } ?: aliases[alias]
+                if (affected == id) groups.remove(alias)?.let(batch::add)
+            }
+            if (batch.isEmpty()) Stats.recordSwitch(event) else recordSwitch(event, batch)
+        }
+        // Поменялся сам маршрут остальных приложений или локального прокси.
+        for ((alias, report) in groups) {
+            if (alias !in aliases) continue
+            val name = if (alias == XrayConfig.REST) "Остальные приложения" else "Локальный прокси"
+            val from = oldNames.getValue(alias)
+            val to = routeHistory.label(aliases[alias])
+            recordSwitch(SwitchEvent(System.currentTimeMillis(), from, to, SwitchKind.SETTINGS,
+                cause ?: "Изменён маршрут", name), listOf(report))
+        }
+    }
+
+    private fun applyRouteTargets(c: Core, data: AppData): Map<String, Closure> {
         for (p in routeTargets.values.filterNotNull()) {
             if (!c.hasOutbound(XrayConfig.serverTag(p))) c.addOutbound(XrayConfig.serverOutbound(p))
         }
-        XrayConfig.routeTags(data, routeTargets).forEach { (balancer, tag) ->
-            c.use(balancer, tag)
+        // Сначала проверяем весь план. Ошибка профиля не должна обрывать другие маршруты.
+        val targets = XrayConfig.routeTags(data, routeTargets)
+        for ((balancer, tag) in targets) {
+            check(c.current(balancer).isNotEmpty() && c.hasOutbound(tag)) { "Недоступен маршрут $balancer → $tag" }
         }
+        val reports = targets.mapNotNull { (balancer, tag) ->
+            c.switchTarget(balancer, tag)?.let { balancer to it }
+        }.toMap()
+        activeTags = targets
+        trafficByServer.select(routeTargets.values.filterNotNull())
+        aliases = XrayConfig.routeAliases(data, routeTargets)
+        return reports
     }
 
     /** «сервер ↑отправлено ↓получено» с прошлой сводки; null — трафика не было. */
@@ -539,16 +620,20 @@ class XrayVpnService : VpnService() {
         val previous = LinkedHashMap(routeTargets)
         changes.forEach { routeTargets[it.route.id] = it.profile }
         // Настройки могут изменить запасное действие и без смены сервера.
-        val live = synchronized(coreLock) {
-            val c = controller
-            c != null && c.isRunning && runCatching { applyRouteTargets(c, data) }
-                .onFailure { AppLog.w(TAG, "Переключение маршрутов на ходу не удалось, перезапуск ядра: ${it.message}") }
-                .isSuccess
+        val oldAliases = aliases
+        var reports = emptyMap<String, Closure>()
+        val live = try {
+            withRunningCore { reports = applyRouteTargets(it, data) }
+        } catch (e: Exception) {
+            routeTargets.clear()
+            routeTargets.putAll(previous)
+            AppLog.w(TAG, "Не удалось переключить маршруты: ${e.message}")
+            VpnStateHolder.set { it.copy(message = "Не удалось переключить маршруты") }
+            return
         }
         if (live) {
-            if (changes.isNotEmpty()) AppLog.i(TAG, "Маршруты переключены без перезапуска ядра: ${routesSummary()}")
             markConnected(mainProfile())
-            recordRoutes(data, changes, cause)
+            recordRoutes(data, changes, cause, reports, oldAliases)
         } else {
             stopCore()
             if (!startCore(mainProfile(), changes, cause)) {
@@ -558,19 +643,27 @@ class XrayVpnService : VpnService() {
         }
     }
 
-    /**
-     * Переключение на другой сервер: новые соединения идут на [p], открытые
-     * остаются на прежнем сервере. Ядро перезапускается, только если его нет
-     * или переключиться на ходу не удалось.
-     */
+    /** Ядро сначала назначает новую цель, затем закрывает соединения прежней. */
     private fun switchTo(p: Profile?, kind: SwitchKind, reason: String) {
         val data = AppStore.data.value
         val fallback = if (data.mode == SelectionMode.PRIORITY) data.priorityFallback else RouteFallback.BLOCK
         val from = current?.name ?: VpnStateHolder.state.value.priorityFallback?.title
         val to = p?.name ?: fallback.title
-        AppLog.i(TAG, "Переключение: «$from» → «$to» ($reason)")
-        if (switchLive(p, fallback)) {
-            AppLog.i(TAG, "Переключено без перезапуска ядра, открытые соединения сохранены")
+        var report: Closure? = null
+        val live = try {
+            withRunningCore { c ->
+                val tag = XrayConfig.mainTag(p, fallback)
+                if (p != null && !c.hasOutbound(tag)) c.addOutbound(XrayConfig.serverOutbound(p))
+                report = c.switchTarget(XrayConfig.BALANCER, tag)
+                activeTags = mapOf(XrayConfig.BALANCER to tag)
+                trafficByServer.select(listOfNotNull(p))
+            }
+        } catch (e: Exception) {
+            AppLog.w(TAG, "Не удалось переключиться на $to: ${e.message}")
+            VpnStateHolder.set { it.copy(message = "Не удалось переключиться на $to") }
+            return
+        }
+        if (live) {
             markConnected(p, fallback.takeIf { p == null })
         } else {
             stopCore()
@@ -579,25 +672,25 @@ class XrayVpnService : VpnService() {
                 return
             }
         }
-        Stats.recordSwitch(SwitchEvent(System.currentTimeMillis(), from, to, kind, reason))
+        if (live && report == null) return
+        val event = SwitchEvent(System.currentTimeMillis(), from, to, kind, reason)
+        report?.let { recordSwitch(event, listOf(it)) } ?: Stats.recordSwitch(event)
     }
 
-    private fun switchLive(p: Profile?, fallback: RouteFallback): Boolean = synchronized(coreLock) {
+    /** Запуск нужен только при остановленном ядре. Ошибку смены сервера обрабатывает вызывающий код. */
+    private fun withRunningCore(action: (Core) -> Unit): Boolean = synchronized(coreLock) {
         val c = controller ?: return false
         if (!c.isRunning) return false
-        runCatching {
-            val tag = XrayConfig.mainTag(p, fallback)
-            // Сервер, появившийся после запуска ядра (обновилась подписка), добавляется на ходу
-            if (p != null && !c.hasOutbound(tag)) c.addOutbound(XrayConfig.serverOutbound(p))
-            c.use(XrayConfig.BALANCER, tag)
-        }.onFailure { AppLog.w(TAG, "Переключение на ходу не удалось, перезапуск ядра: ${it.message}") }
-            .isSuccess
+        action(c)
+        true
     }
 
-    private fun stopCore() = synchronized(coreLock) {
+    private fun stopCore(): Shutdown? = synchronized(coreLock) {
         Net.routePorts = emptyMap()
         Net.proxyPort = null
-        runCatching { controller?.stop() }
+        if (controller?.isRunning == true) queryTraffic(0)
+        runCatching { controller?.stopWithReport() }
+            .onFailure { AppLog.w(TAG, "Ошибка остановки ядра", it) }.getOrNull()
     }
 
     /**
@@ -654,14 +747,7 @@ class XrayVpnService : VpnService() {
                 val now = System.currentTimeMillis()
                 val seconds = ((now - lastQuery + 500) / 1000).toInt().coerceIn(1, 60)
                 lastQuery = now
-                val (down, up) = queryTraffic()
-                if (routing) {
-                    // Маршруты идут через несколько серверов сразу — раскладываем по каждому
-                    Stats.addTraffic(down, up, null, null, seconds)
-                    Stats.addServers(routeTicks(), seconds)
-                } else {
-                    Stats.addTraffic(down, up, current?.id, current?.name, seconds)
-                }
+                val (down, up) = queryTraffic(seconds)
                 // Автопроверка и обход считают по секундам — раскладываем среднее
                 val d1 = down / seconds
                 val u1 = up / seconds
@@ -677,51 +763,13 @@ class XrayVpnService : VpnService() {
         }
     }
 
-    // Трафик серверов с прошлого опроса — для статистики маршрутов (тег s-… → ↑, ↓)
-    private val tickTraffic = HashMap<String, Pair<Long, Long>>()
-    private var tagIndex: Pair<List<Profile>, Map<String, Profile>> = emptyList<Profile>() to emptyMap()
-
-    /** Серверы маршрутов за прошедший опрос: трафик по тегам и какие из них сейчас стоят на маршрутах. */
-    private fun routeTicks(): List<Stats.ServerTick> {
-        // Маршруты меняются под lock в другом потоке — при гонке просто пропускаем секунду
-        val targets = runCatching { routeTargets.values.filterNotNull() }.getOrElse { return emptyList() }
-        val servers = AppStore.usable.value + targets
-        // Тег — SHA-1 конфига сервера: считаем заново, только когда сменился список серверов
-        val byTag = tagIndex.takeIf { it.first == servers }?.second
-            ?: servers.associateBy { XrayConfig.serverTag(it) }.also { tagIndex = servers to it }
-        val activeIds = targets.map { it.id }.toSet()
-        val active = byTag.filterValues { it.id in activeIds }.keys
-        val traffic = synchronized(coreLock) { HashMap(tickTraffic).also { tickTraffic.clear() } }
-        return (active + traffic.keys).mapNotNull { tag ->
-            val p = byTag[tag] ?: return@mapNotNull null
-            val t = traffic[tag] ?: (0L to 0L)
-            Stats.ServerTick(p.id, p.name, t.second, t.first, tag in active)
+    private fun queryTraffic(seconds: Int) = synchronized(coreLock) {
+        val c = controller
+        val raw = if (c != null && c.isRunning) runCatching { c.queryTraffic() }.getOrDefault("") else ""
+        val ticks = trafficByServer.read(raw, routing) { tag, up, down ->
+            tagTraffic.compute(tag) { _, old -> (old?.first ?: 0L) + up to (old?.second ?: 0L) + down }
         }
-    }
-
-    private fun queryTraffic(): Pair<Long, Long> = synchronized(coreLock) {
-        val c = controller ?: return 0L to 0L
-        if (!c.isRunning) return 0L to 0L
-        var down = 0L
-        var up = 0L
-        runCatching { c.queryTraffic() }.getOrDefault("").split(';').forEach { entry ->
-            val parts = entry.split(',')
-            // Для сводки в логе маршрутов: сколько ушло через каждый исходящий, включая direct
-            // (петли lo-… не считаем — их трафик уже посчитан на сервере)
-            if (routing && parts.size == 3 && !parts[0].startsWith("lo-")) parts[2].toLongOrNull()?.let { v ->
-                val cur = tagTraffic[parts[0]] ?: (0L to 0L)
-                tagTraffic[parts[0]] = if (parts[1] == "uplink") cur.first + v to cur.second else cur.first to cur.second + v
-            }
-            // Серверы — исходящие с тегами s-…; direct и block не считаем
-            if (parts.size != 3 || !parts[0].startsWith("s-")) return@forEach
-            val v = parts[2].toLongOrNull() ?: return@forEach
-            if (parts[1] == "downlink") down += v else if (parts[1] == "uplink") up += v
-            if (routing) {
-                val cur = tickTraffic[parts[0]] ?: (0L to 0L)
-                tickTraffic[parts[0]] = if (parts[1] == "uplink") cur.first + v to cur.second else cur.first to cur.second + v
-            }
-        }
-        down to up
+        Stats.addTraffic(ticks, seconds)
     }
 
     private fun modeName(m: SelectionMode) = when (m) {

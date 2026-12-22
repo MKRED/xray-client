@@ -26,7 +26,7 @@ import (
 )
 
 // Версия обвязки: меняется, когда меняется её API для приложения.
-const wrapperVersion = 5
+const wrapperVersion = 6
 
 // startMu: Xray читает TUN-дескриптор из переменной окружения при создании входа,
 // поэтому запуски ядер (основного и временных) не должны пересекаться.
@@ -66,7 +66,7 @@ type Core struct {
 	// Правила на ходу (rules.go): поколение, теги действующих правил, балансировщики в ядре
 	gen       int
 	ruleTags  []string
-	balancers map[string]bool
+	balancers map[string]*routeOutbound
 }
 
 // NewCore создаёт остановленное ядро.
@@ -88,15 +88,21 @@ func (c *Core) Start(config string, tunFd int32) error {
 	if err != nil {
 		return err
 	}
+	routes := make(map[string]*routeOutbound, len(bals))
+	for _, b := range bals {
+		h, err := b.bind(inst)
+		if err != nil {
+			_ = inst.Close()
+			return err
+		}
+		routes[b.Tag] = h
+	}
 	if err := inst.Start(); err != nil {
 		_ = inst.Close()
 		return fmt.Errorf("запуск ядра: %w", err)
 	}
 	c.inst = inst
-	c.gen, c.ruleTags, c.balancers = 0, tags, map[string]bool{}
-	for _, b := range bals {
-		c.balancers[b] = true
-	}
+	c.gen, c.ruleTags, c.balancers = 0, tags, routes
 	if m, ok := inst.GetFeature(stats.ManagerType()).(stats.Manager); ok {
 		c.stats = m
 	}
@@ -105,14 +111,31 @@ func (c *Core) Start(config string, tunFd int32) error {
 
 // Stop останавливает ядро. TUN-дескриптор остаётся у приложения.
 func (c *Core) Stop() error {
+	_, err := c.StopWithReport()
+	return err
+}
+
+// Shutdown хранит отдельные отчёты для старого набора маршрутов при
+// пересоздании интерфейса (например, при входе в режим «Маршруты»).
+type Shutdown struct {
+	reports map[string]*Closure
+}
+
+func (s *Shutdown) Report(balancer string) *Closure { return s.reports[balancer] }
+
+func (c *Core) StopWithReport() (*Shutdown, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.inst == nil {
-		return nil
+		return nil, nil
+	}
+	stopped := &Shutdown{reports: make(map[string]*Closure, len(c.balancers))}
+	for b, r := range c.balancers {
+		stopped.reports[b] = r.switchTo(nil)
 	}
 	err := c.inst.Close()
-	c.inst, c.stats, c.probes = nil, nil, nil
-	return err
+	c.inst, c.stats, c.probes, c.balancers = nil, nil, nil, nil
+	return stopped, err
 }
 
 // IsRunning — запущено ли ядро.
