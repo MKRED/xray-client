@@ -311,17 +311,26 @@ private fun SubscriptionDetail(
             StatTile(if (sub.updatedAt > 0) time(sub.updatedAt) else "—", "обновлена", Modifier.weight(1f))
         }
 
-        sub.info?.takeIf { it.total > 0 }?.let { info ->
+        sub.info?.let { info ->
             val used = info.upload + info.download
-            Panel {
-                Row {
-                    Text("Трафик", fontSize = T.t13, modifier = Modifier.weight(1f))
-                    Text(
-                        "${formatBytes(used)} из ${formatBytes(info.total)}" + daysLeft(info.expire),
-                        fontSize = T.t13, color = C.Muted,
-                    )
+            if (info.total > 0 || used > 0 || info.expire > 0 || info.announce.isNotBlank()) {
+                Panel {
+                    if (info.total > 0 || used > 0) {
+                        Row {
+                            Text("Трафик", fontSize = T.t13, modifier = Modifier.weight(1f))
+                            val limit = if (info.total > 0) formatBytes(info.total) else "∞"
+                            Text("${formatBytes(used)} / $limit", fontSize = T.t13, color = C.Muted)
+                        }
+                        if (info.total > 0) TrafficBar(used.toFloat() / info.total, Modifier.fillMaxWidth().height(6.dp))
+                    }
+                    if (info.expire > 0) {
+                        val until = Date(info.expire * 1000)
+                        val date = SimpleDateFormat("d MMMM yyyy, HH:mm", Locale.forLanguageTag("ru")).format(until)
+                        val label = if (until.time < System.currentTimeMillis()) "Срок истёк" else "Активна до"
+                        Text("$label $date", fontSize = T.t13, color = C.Muted)
+                    }
+                    if (info.announce.isNotBlank()) Text(info.announce, fontSize = T.t13, color = C.Muted)
                 }
-                TrafficBar(used.toFloat() / info.total, Modifier.fillMaxWidth().height(6.dp))
             }
         }
         sub.lastError?.let {
@@ -391,7 +400,7 @@ private fun SubscriptionDetail(
                     val on = byWord == null && !manualOff
                     ListRow(onClick = { onOpenServer(p.id) }, vertical = 10.dp) {
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(p.name, fontSize = T.t14, maxLines = 1, overflow = TextOverflow.Ellipsis, color = if (on && sub.enabled) C.Text else Dim)
+                            Text(p.name, fontSize = T.t14, maxLines = if (p.jsonProfile == null) 1 else 2, overflow = TextOverflow.Ellipsis, color = if (on && sub.enabled) C.Text else Dim)
                             Text(
                                 when {
                                     byWord != null -> "скрыт словом «$byWord»"
@@ -627,7 +636,11 @@ private fun ServerDetail(vm: MainViewModel, id: String, onToggleVpn: () -> Unit,
             }
         }
 
-        SectionLabel("ПАРАМЕТРЫ")
+        if (p.jsonProfile != null) {
+            SectionLabel("ПРОФИЛЬ XRAY JSON")
+            Text("Узлов в профиле — ${p.jsonNodes}. Пинг и скорость измеряются через профиль.", fontSize = T.t13, color = C.Muted)
+        }
+        SectionLabel(if (p.jsonProfile != null) "ПАРАМЕТРЫ ПЕРВОГО УЗЛА" else "ПАРАМЕТРЫ")
         GroupCard {
             val rows = buildList {
                 add("Протокол" to (when (p.protocol) {
@@ -940,7 +953,7 @@ internal fun ConfirmDialog(title: String, text: String, action: String, onConfir
 
 // ---- форматирование и буфер обмена ----
 
-private fun securityText(p: Profile): String = buildList {
+private fun securityText(p: Profile): String = if (p.jsonProfile != null) p.subtitle else buildList {
     when (p.security) {
         "reality" -> add("Reality")
         "tls" -> add("TLS")
@@ -963,12 +976,6 @@ private fun updatedText(ts: Long): String {
     if (ts <= 0) return "не загружена"
     val sameDay = Stats.day(ts) == Stats.day()
     return "обновлена " + SimpleDateFormat(if (sameDay) "HH:mm" else "d MMM, HH:mm", Locale.forLanguageTag("ru")).format(Date(ts))
-}
-
-private fun daysLeft(expire: Long): String {
-    if (expire <= 0) return ""
-    val days = ((expire * 1000 - System.currentTimeMillis()) / 86_400_000L)
-    return if (days >= 0) " · ещё $days дн." else " · истекла"
 }
 
 private fun hoursText(sec: Long): String = when {

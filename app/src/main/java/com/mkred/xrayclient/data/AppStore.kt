@@ -52,8 +52,10 @@ object AppStore {
     }
 
     private fun set(value: AppData, save: Boolean) {
+        val changed = value.profiles != _data.value.profiles
         _data.value = value
-        _profiles.value = value.profiles.mapNotNull { stored ->
+        // Смена режима или фильтров не требует повторного разбора всех узлов подписки.
+        if (changed) _profiles.value = value.profiles.mapNotNull { stored ->
             LinkParser.parse(stored.link)?.let { p ->
                 p.copy(subscriptionId = stored.subscriptionId, name = stored.name ?: p.name)
             }
@@ -198,6 +200,7 @@ object AppStore {
                         put("info", JSONObject().apply {
                             put("upload", i.upload); put("download", i.download)
                             put("total", i.total); put("expire", i.expire)
+                            put("title", i.title); put("announce", i.announce)
                         })
                     }
                 })
@@ -268,7 +271,8 @@ object AppStore {
                 enabled = s.optBoolean("enabled", true),
                 speedTestAllowed = s.optBoolean("speedTest", true),
                 info = s.optJSONObject("info")?.let { i ->
-                    SubscriptionInfo(i.optLong("upload"), i.optLong("download"), i.optLong("total"), i.optLong("expire"))
+                    SubscriptionInfo(i.optLong("upload"), i.optLong("download"), i.optLong("total"), i.optLong("expire"),
+                        i.optString("title"), i.optString("announce"))
                 },
             )
         }

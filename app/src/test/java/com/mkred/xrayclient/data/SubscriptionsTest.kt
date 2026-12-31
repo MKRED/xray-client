@@ -65,15 +65,53 @@ class SubscriptionsTest {
     @Test fun xrayJsonRefreshRestoresProfilesAndKeepsThemOnEmptyResponse() = runBlocking {
         first.reply.complete(MockResponse().setHeader("Content-Type", "application/json")
             .setHeader("subscription-userinfo", "total=987")
+            .setHeader("Profile-Title", "base64:VGVzdFZQTg==")
+            .setHeader("Announce", "base64:SGVsbG8=")
             .setBody(javaClass.getResource("/xray.json")!!.readText()))
         assertEquals(2, Subscriptions.refresh("s")?.getOrThrow())
         val saved = AppStore.usable.value
-        assertEquals(listOf("tcp", "xhttp"), saved.map { it.network })
+        assertEquals(listOf("🇳🇱 Тест + #1", "Повтор"), saved.map { it.name })
+        assertTrue(saved.all { it.jsonProfile != null })
         assertTrue(saved.all { it.subscriptionId == "s" })
         assertEquals(987L, AppStore.data.value.subscriptions.single().info?.total)
+        assertEquals("Test", AppStore.data.value.subscriptions.single().name)
+        assertEquals("Hello", AppStore.data.value.subscriptions.single().info?.announce)
+        assertEquals(listOf(2, 1), saved.map { it.jsonNodes })
         second.reply.complete(MockResponse().setBody("""{"outbounds":[{"protocol":"freedom"}]}"""))
         assertTrue(Subscriptions.refresh("s")?.isFailure == true)
         assertEquals(saved, AppStore.usable.value)
+    }
+
+    @Test fun migratesSelectionOnlyForUniqueFirstNode() = runBlocking {
+        val legacy = "trojan://pass@127.0.0.1:443?type=tcp&security=none#Country"
+        AppStore.update { it.copy(profiles = listOf(StoredProfile(legacy, "s"))) }
+        val old = AppStore.profiles.value.single().id
+        val blocks = listOf(PriorityBlock("one", BlockType.SERVER, serverId = old))
+        AppStore.update { it.copy(selectedId = old, blocks = blocks, excluded = setOf(old)) }
+        first.reply.complete(MockResponse().setBody("""{"remarks":"Country","outbounds":[
+            {"tag":"main","protocol":"trojan","settings":{"address":"127.0.0.1","port":443,"password":"pass"}},
+            {"tag":"lb","protocol":"trojan","settings":{"address":"127.0.0.1","port":1234,"password":"pass"}}
+        ]}"""))
+        assertEquals(1, Subscriptions.refresh("s")?.getOrThrow())
+        val next = AppStore.profiles.value.single().id
+        assertNotEquals(old, next)
+        val settings = AppStore.data.value
+        assertEquals(next, settings.selectedId)
+        assertEquals(next, settings.blocks.single().serverId)
+        assertEquals(setOf(next), settings.excluded)
+    }
+
+    @Test fun loadsTitleAndTrafficForUnlimitedPlan() = runBlocking {
+        AppStore.update { AppData(subscriptions = listOf(Subscription("s", URL(oldUrl).host, oldUrl))) }
+        first.reply.complete(MockResponse()
+            .setHeader("Profile-Title", "base64:VGVzdFZQTg==")
+            .setHeader("Announce", "base64:SGVsbG8=")
+            .setHeader("Subscription-Userinfo", "upload=100; download=200; total=0; expire=1800000000")
+            .setBody("hy2://test@new.example#New"))
+        assertEquals(1, Subscriptions.refresh("s")?.getOrThrow())
+        val sub = AppStore.data.value.subscriptions.single()
+        assertEquals("TestVPN", sub.name)
+        assertEquals(SubscriptionInfo(100, 200, 0, 1800000000, "TestVPN", "Hello"), sub.info)
     }
 
     private fun delayedRefresh(

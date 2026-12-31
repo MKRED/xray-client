@@ -9,9 +9,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mkred/xray-client/xraycore/internal/profile"
 	xnet "github.com/xtls/xray-core/common/net"
 	"github.com/xtls/xray-core/core"
-	"github.com/xtls/xray-core/infra/conf/serial"
 )
 
 const (
@@ -40,7 +40,7 @@ func MeasureDelay(config, url string) (int64, error) {
 // outboundsOnly — ядро только с исходящими из config: без входов (не занимает порты и TUN)
 // и без своего лога.
 func outboundsOnly(config string) (*core.Instance, error) {
-	cfg, err := serial.LoadJSONConfig(strings.NewReader(config))
+	cfg, groups, err := profile.Decode(strings.NewReader(config))
 	if err != nil {
 		return nil, fmt.Errorf("конфиг: %w", err)
 	}
@@ -56,7 +56,7 @@ func outboundsOnly(config string) (*core.Instance, error) {
 		}
 	}
 	cfg.App = keep
-	inst, err := core.New(cfg)
+	inst, err := profile.New(cfg, groups)
 	if err != nil {
 		return nil, fmt.Errorf("ядро: %w", err)
 	}

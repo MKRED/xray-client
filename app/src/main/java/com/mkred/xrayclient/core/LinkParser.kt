@@ -27,6 +27,7 @@ object LinkParser {
 
     fun parse(link: String): Profile? = runCatching {
         when (link.substringBefore("://").lowercase()) {
+            "xray-json" -> XraySubscription.restore(link, urlDecode(link.substringAfter('#', "")))
             "vless" -> parseStandard(link, Protocol.VLESS)
             "trojan" -> parseStandard(link, Protocol.TROJAN)
             "vmess" -> parseVmess(link)

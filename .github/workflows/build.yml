@@ -28,7 +28,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: app/libs/xraycore.aar
-          key: xraycore-${{ env.CORE_BUILD }}-${{ hashFiles('xraycore/go.mod', 'xraycore/go.sum', 'xraycore/*.go') }}
+          key: xraycore-${{ env.CORE_BUILD }}-${{ hashFiles('xraycore/go.mod', 'xraycore/go.sum', 'xraycore/**/*.go') }}
 
       - name: Setup Go
         if: steps.core-cache.outputs.cache-hit != 'true'

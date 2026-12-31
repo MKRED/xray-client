@@ -5,11 +5,10 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.json.JSONTokener
 import java.net.URLEncoder
+import java.util.Base64
 
-/**
- * Из конфигураций подписки берём только самостоятельные серверы. Входы, маршруты,
- * DNS и балансировщики собирает CrossWay. Для кэша и QR нужен обычный URI сервера.
- */
+/** Один объект Xray — один профиль. В кэш попадают ссылки проверенных узлов и
+ * локальные правила, без входов, DNS, логов и адресов фоновых проверок. */
 internal object XraySubscription {
     fun parse(text: String): List<Profile> {
         val root = runCatching {
@@ -24,23 +23,63 @@ internal object XraySubscription {
         val result = linkedMapOf<String, Profile>()
         val names = mutableMapOf<String, Int>()
         for (config in configs) {
-            val remarks = config.text("remarks")
-            var first = true
+            val nodes = JSONArray()
+            val block = JSONArray()
+            var first: Profile? = null
             for (out in config.optJSONArray("outbounds").objects()) {
-                for (profile in profiles(out)) {
-                    val label = if (first && remarks.isNotEmpty()) remarks else out.text("tag").ifEmpty { profile.name }
-                    first = false
-                    if (profile.id in result) continue
-                    var name = label
-                    var suffix = names[label] ?: 1
-                    while (name in names) name = "$label · ${++suffix}"
-                    names[label] = suffix
-                    names[name] = 1
-                    result[profile.id] = profile.copy(name = name, link = "${profile.link}#${encode(name)}")
+                val tag = out.text("tag")
+                if (out.text("protocol") == "blackhole" && tag.isNotEmpty()) block.put(tag)
+                for (node in profiles(out)) {
+                    if (first == null) first = node
+                    nodes.put(JSONObject().put("tag", tag).put("link", node.link))
                 }
             }
+            val primary = first ?: continue
+            val routing = config.optJSONObject("routing")
+            val plan = JSONObject().put("nodes", nodes).put("block", block)
+                .put("rules", routing?.optJSONArray("rules") ?: JSONArray())
+                .put("balancers", routing?.optJSONArray("balancers") ?: JSONArray()).toString()
+            val label = config.text("remarks").ifEmpty { primary.name }
+            var name = label
+            var suffix = names[label] ?: 1
+            while (name in names) name = "$label · ${++suffix}"
+            val payload = Base64.getUrlEncoder().withoutPadding().encodeToString(plan.toByteArray())
+            val profile = primary.copy(name = name, jsonProfile = plan, jsonNodes = nodes.length(),
+                link = "xray-json://$payload#${encode(name)}")
+            if (profile.id in result) continue
+            names[label] = suffix
+            names[name] = 1
+            result[profile.id] = profile
         }
         return result.values.toList()
+    }
+
+    // Ссылка из кэша или буфера обмена тоже недоверенная. Вложить другой профиль
+    // или передать произвольный outbound напрямую ядру через неё нельзя.
+    private fun node(item: JSONObject): Profile? {
+        val link = item.text("link")
+        if (!link.startsWith("vless://") && !link.startsWith("trojan://")) return null
+        return LinkParser.parse(link)
+    }
+
+    fun restore(link: String, name: String): Profile? {
+        val plan = LinkParser.decodeBase64(link.substringAfter("://").substringBefore('#')) ?: return null
+        val nodes = JSONObject(plan).getJSONArray("nodes")
+        val first = node(nodes.getJSONObject(0)) ?: return null
+        for (i in 1 until nodes.length()) node(nodes.getJSONObject(i)) ?: return null
+        return first.copy(name = name.ifEmpty { first.name }, link = link, jsonProfile = plan, jsonNodes = nodes.length())
+    }
+
+    fun settings(plan: String): JSONObject {
+        val data = JSONObject(plan)
+        val outbounds = JSONArray()
+        for (item in data.getJSONArray("nodes").objects()) {
+            outbounds.put(XrayConfig.outbound(requireNotNull(node(item)), item.text("tag")))
+        }
+        return JSONObject().put("outbounds", outbounds)
+            .put("block", data.optJSONArray("block"))
+            .put("rules", data.optJSONArray("rules"))
+            .put("balancers", data.optJSONArray("balancers"))
     }
 
     private fun profiles(out: JSONObject): Sequence<Profile> = sequence {

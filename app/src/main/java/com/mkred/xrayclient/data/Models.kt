@@ -129,13 +129,16 @@ data class Profile(
     val salamanderPassword: String? = null,
     val link: String,
     val subscriptionId: String? = null,
+    /** Нормализованные узлы и маршруты одного профиля Xray, без названия. */
+    val jsonProfile: String? = null,
+    val jsonNodes: Int = 0,
 ) {
     /**
      * Стабильный идентификатор: не зависит от названия и порядка в подписке,
      * поэтому приоритеты сохраняются после обновления подписки.
      */
     val id: String by lazy {
-        val key = listOf(protocol, address, port, secret, network, security, sni, path, serviceName)
+        val key = jsonProfile ?: listOf(protocol, address, port, secret, network, security, sni, path, serviceName)
             .joinToString("|")
         MessageDigest.getInstance("SHA-1").digest(key.toByteArray())
             .take(8).joinToString("") { "%02x".format(it) }
@@ -144,7 +147,7 @@ data class Profile(
     val transportLabel: String get() = if (protocol == Protocol.HYSTERIA) "QUIC" else network
 
     val subtitle: String
-        get() = buildString {
+        get() = if (jsonProfile != null) "JSON / ${protocol.name} / ${transportLabel.uppercase()}" else buildString {
             append(if (protocol == Protocol.HYSTERIA) "Hysteria 2" else protocol.name.lowercase().replaceFirstChar { it.uppercase() })
             if (security == "reality") append(" · Reality")
             else if (security == "tls") append(" · TLS")
@@ -158,6 +161,8 @@ data class SubscriptionInfo(
     val total: Long = 0,
     /** Unix-время окончания, секунды. 0 — не указано. */
     val expire: Long = 0,
+    val title: String = "",
+    val announce: String = "",
 )
 
 data class Subscription(

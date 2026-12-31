@@ -16,11 +16,11 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/mkred/xray-client/xraycore/internal/profile"
 	"github.com/xtls/xray-core/common/platform"
 	"github.com/xtls/xray-core/common/platform/filesystem"
 	"github.com/xtls/xray-core/core"
 	"github.com/xtls/xray-core/features/stats"
-	"github.com/xtls/xray-core/infra/conf/serial"
 	_ "github.com/xtls/xray-core/main/distro/all"
 	"golang.org/x/mobile/asset"
 )
@@ -183,14 +183,14 @@ func (c *Core) QueryTraffic() string {
 }
 
 func newInstance(config string, tunFd int32) (*core.Instance, error) {
-	cfg, err := serial.LoadJSONConfig(strings.NewReader(config))
+	cfg, groups, err := profile.Decode(strings.NewReader(config))
 	if err != nil {
 		return nil, fmt.Errorf("конфиг: %w", err)
 	}
 	startMu.Lock()
 	defer startMu.Unlock()
 	_ = os.Setenv(platform.TunFdKey, strconv.Itoa(int(tunFd)))
-	inst, err := core.New(cfg)
+	inst, err := profile.New(cfg, groups)
 	if err != nil {
 		return nil, fmt.Errorf("ядро: %w", err)
 	}

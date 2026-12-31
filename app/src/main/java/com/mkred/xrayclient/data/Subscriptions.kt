@@ -17,7 +17,7 @@ object Subscriptions {
     // Номер запроса и данные подписки меняем под той же блокировкой, что и AppStore.update.
     // Загрузка и разбор ответа идут без блокировки.
     private data class Request(val sub: Subscription, val number: Long)
-    private data class Response(val profiles: List<StoredProfile>, val info: SubscriptionInfo?)
+    private data class Response(val profiles: List<Profile>, val info: SubscriptionInfo?)
     private var refreshSeq = 0L
     private val refreshing = mutableMapOf<String, Long>()
     private val _busy = MutableStateFlow(false)
@@ -102,7 +102,7 @@ object Subscriptions {
             val parsed = LinkParser.parseMany(body)
             AppLog.i(TAG, "«${sub.name}»: получено ${body.length} байт, распознано серверов ${parsed.size}")
             check(parsed.isNotEmpty()) { "В подписке нет поддерживаемых серверов" }
-            Response(parsed.map { StoredProfile(it.link, id) }, info)
+            Response(parsed, info)
         }
         return synchronized(AppStore) {
             try {
@@ -122,7 +122,12 @@ object Subscriptions {
 
     private fun applyLocked(sub: Subscription, result: Result<Response>): Result<Int> {
         val updated = result.fold(
-            onSuccess = { sub.copy(updatedAt = System.currentTimeMillis(), info = it.info, lastError = null) },
+            onSuccess = {
+                val title = it.info?.title?.takeIf { name ->
+                    name.isNotBlank() && sub.name == runCatching { URL(sub.url).host }.getOrNull()
+                }
+                sub.copy(name = title ?: sub.name, updatedAt = System.currentTimeMillis(), info = it.info, lastError = null)
+            },
             onFailure = { e ->
                 AppLog.w(TAG, "«${sub.name}» не обновилась: ${e.message}", e)
                 sub.copy(lastError = e.message ?: e.javaClass.simpleName)
@@ -130,12 +135,39 @@ object Subscriptions {
         )
         AppStore.update { d ->
             val profiles = result.getOrNull()?.profiles
-            d.copy(
-                profiles = if (profiles == null) d.profiles else d.profiles.filter { it.subscriptionId != sub.id } + profiles,
+            val rebound = if (profiles == null) d else d.rebindPrimaryNodes(sub.id, profiles)
+            rebound.copy(
+                profiles = if (profiles == null) d.profiles else d.profiles.filter { it.subscriptionId != sub.id } +
+                    profiles.map { StoredProfile(it.link, sub.id) },
                 subscriptions = d.subscriptions.map { if (it.id == sub.id) updated else it },
             )
         }
         return result.map { it.profiles.size }
+    }
+
+    // В старом кэше имя профиля носил первый узел. Переносим привязки только
+    // при однозначном совпадении, если прежний узел исчез из всех источников.
+    private fun AppData.rebindPrimaryNodes(sub: String, next: List<Profile>): AppData {
+        val groups = next.filter { it.jsonProfile != null }
+        if (groups.isEmpty()) return this
+        val old = AppStore.profiles.value
+        val removed = old.filter { it.subscriptionId == sub && it.jsonProfile == null }.mapTo(mutableSetOf()) { it.id }
+        if (removed.isEmpty()) return this
+        removed.removeAll(old.filter { it.subscriptionId != sub }.map { it.id }.toSet())
+        removed.removeAll(next.map { it.id }.toSet())
+        val changes = groups.groupBy { it.copy(jsonProfile = null, jsonNodes = 0).id }
+            .filter { (id, matches) -> id in removed && matches.size == 1 }
+            .mapValues { it.value.single().id }
+        if (changes.isEmpty()) return this
+        fun rebind(blocks: List<PriorityBlock>) = blocks.map { block ->
+            if (block.type == BlockType.SERVER) block.copy(serverId = changes[block.serverId] ?: block.serverId) else block
+        }
+        return copy(
+            selectedId = changes[selectedId] ?: selectedId,
+            excluded = excluded.mapTo(mutableSetOf()) { changes[it] ?: it },
+            blocks = rebind(blocks),
+            routes = routes.map { it.copy(blocks = rebind(it.blocks)) },
+        )
     }
 
     /** Итог добавления по ссылке: [added] — новые серверы, [existing] — уже были в «Моих серверах». */
@@ -169,8 +201,20 @@ object Subscriptions {
         // Многие панели (Marzban, 3x-ui, Remnawave) отдают нужный формат по User-Agent
         Net.request(url, headers = mapOf("User-Agent" to "v2rayNG/2.0")) { conn ->
             val body = conn.inputStream.bufferedReader().use { it.readText() }
-            body to conn.getHeaderField("subscription-userinfo")?.let(::parseUserInfo)
+            val usage = conn.getHeaderField("subscription-userinfo")?.let(::parseUserInfo)
+            val title = headerText(conn.getHeaderField("profile-title"), 100)
+            val announce = headerText(conn.getHeaderField("announce"), 512)
+            val info = if (title.isEmpty() && announce.isEmpty()) usage
+                else (usage ?: SubscriptionInfo()).copy(title = title, announce = announce)
+            body to info
         }
+    }
+
+    private fun headerText(header: String?, limit: Int): String {
+        val raw = header?.trim() ?: return ""
+        val text = if (raw.startsWith("base64:", ignoreCase = true))
+            LinkParser.decodeBase64(raw.substringAfter(':')).orEmpty() else raw
+        return text.replace(Regex("""[\p{Cc}\p{Cf}]+"""), " ").trim().take(limit)
     }
 
     /** Заголовок вида: upload=123; download=456; total=789; expire=1700000000 */

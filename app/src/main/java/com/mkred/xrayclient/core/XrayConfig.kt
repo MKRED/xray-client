@@ -57,7 +57,7 @@ object XrayConfig {
      * изменившийся в подписке сервер получает новый исходящий, а не старый с тем же id.
      */
     fun serverTag(p: Profile): String {
-        val raw = outbound(p, "").toString()
+        val raw = p.jsonProfile ?: outbound(p, "").toString()
         val d = java.security.MessageDigest.getInstance("SHA-1").digest(raw.toByteArray())
         return SERVER_PREFIX + d.take(6).joinToString("") { "%02x".format(it) }
     }
@@ -296,6 +296,11 @@ object XrayConfig {
 
     fun outbound(p: Profile, tag: String = "proxy"): JSONObject = JSONObject().apply {
         put("tag", tag)
+        if (p.jsonProfile != null) {
+            put("protocol", "crossway-profile")
+            put("settings", XraySubscription.settings(p.jsonProfile))
+            return@apply
+        }
         put("protocol", p.protocol.name.lowercase())
         put("settings", JSONObject().apply {
             put("address", p.address)

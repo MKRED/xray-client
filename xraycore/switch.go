@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/mkred/xray-client/xraycore/internal/profile"
 	"github.com/xtls/xray-core/core"
 	"github.com/xtls/xray-core/features/outbound"
 	"github.com/xtls/xray-core/features/routing"
@@ -78,10 +79,6 @@ func (c *Core) AddOutbound(config string) error {
 	if err := json.Unmarshal([]byte(config), oc); err != nil {
 		return fmt.Errorf("исходящий: %w", err)
 	}
-	built, err := oc.Build()
-	if err != nil {
-		return fmt.Errorf("исходящий %s: %w", oc.Tag, err)
-	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.inst != inst {
@@ -92,19 +89,26 @@ func (c *Core) AddOutbound(config string) error {
 	if _, internal := old.(*routeOutbound); internal {
 		return errors.New("служебный исходящий маршрута")
 	}
+	next, err := profile.Build(inst, oc)
+	if err != nil {
+		return fmt.Errorf("исходящий %s: %w", oc.Tag, err)
+	}
 	if old != nil {
 		if err := m.RemoveHandler(context.Background(), oc.Tag); err != nil {
+			next.Close()
 			return err
 		}
 	}
-	if err := core.AddOutboundHandler(inst, built); err != nil {
+	if err := m.AddHandler(context.Background(), next); err != nil {
+		next.Close()
 		if old != nil {
 			_ = m.AddHandler(context.Background(), old)
 		}
 		return err
 	}
 	if old != nil {
-		c.replaceTarget(oc.Tag, m.GetHandler(oc.Tag))
+		c.replaceTarget(oc.Tag, next)
+		old.Close()
 	}
 	return nil
 }
@@ -117,17 +121,18 @@ func (c *Core) RemoveOutbound(tag string) error {
 		return errStopped
 	}
 	m := manager(c.inst)
-	if _, internal := m.GetHandler(tag).(*routeOutbound); internal {
+	old := m.GetHandler(tag)
+	if _, internal := old.(*routeOutbound); internal {
 		return errors.New("служебный исходящий маршрута")
 	}
-	if !hasHandler(c.inst, tag) {
+	if old == nil {
 		return nil
 	}
 	if err := m.RemoveHandler(context.Background(), tag); err != nil {
 		return err
 	}
 	c.replaceTarget(tag, nil)
-	return nil
+	return old.Close()
 }
 
 func (c *Core) replaceTarget(tag string, next outbound.Handler) {
