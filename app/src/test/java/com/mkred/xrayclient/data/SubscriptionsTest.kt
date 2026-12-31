@@ -62,6 +62,20 @@ class SubscriptionsTest {
         .setHeader("subscription-userinfo", "total=$total")
         .setBody("hy2://test@${name.lowercase()}.example#$name")
 
+    @Test fun xrayJsonRefreshRestoresProfilesAndKeepsThemOnEmptyResponse() = runBlocking {
+        first.reply.complete(MockResponse().setHeader("Content-Type", "application/json")
+            .setHeader("subscription-userinfo", "total=987")
+            .setBody(javaClass.getResource("/xray.json")!!.readText()))
+        assertEquals(2, Subscriptions.refresh("s")?.getOrThrow())
+        val saved = AppStore.usable.value
+        assertEquals(listOf("tcp", "xhttp"), saved.map { it.network })
+        assertTrue(saved.all { it.subscriptionId == "s" })
+        assertEquals(987L, AppStore.data.value.subscriptions.single().info?.total)
+        second.reply.complete(MockResponse().setBody("""{"outbounds":[{"protocol":"freedom"}]}"""))
+        assertTrue(Subscriptions.refresh("s")?.isFailure == true)
+        assertEquals(saved, AppStore.usable.value)
+    }
+
     private fun delayedRefresh(
         late: MockResponse = response("Old", 100),
         next: MockResponse = response("New", 200),

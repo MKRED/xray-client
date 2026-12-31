@@ -11,10 +11,13 @@ import java.util.Base64
  */
 object LinkParser {
 
-    /** Текст подписки: либо base64 со списком ссылок, либо сами ссылки построчно. */
+    /** Построчные ссылки или конфигурации Xray, в том числе в оболочке Base64. */
     fun parseMany(text: String): List<Profile> {
-        val body = text.trim()
-        val plain = if (body.contains("://")) body else decodeBase64(body) ?: body
+        fun String.clean() = trim().removePrefix("\uFEFF").trimStart()
+        fun String.looksLikeJson() = startsWith("{") || startsWith("[")
+        val body = text.clean()
+        val plain = if (body.contains("://") || body.looksLikeJson()) body else decodeBase64(body)?.clean() ?: body
+        if (plain.looksLikeJson()) return XraySubscription.parse(plain)
         return plain.lineSequence()
             .map { it.trim() }
             .filter { it.isNotEmpty() }
@@ -95,6 +98,9 @@ object LinkParser {
             host = q["host"],
             serviceName = q["serviceName"],
             mode = q["mode"],
+            tcpMaxSeg = q["tcpMaxSeg"]?.toIntOrNull()?.takeIf { it in 1..65535 },
+            xhttpExtra = q["extra"]?.takeIf { q["type"] == "xhttp" }
+                ?.let { runCatching { XraySubscription.xhttpExtra(JSONObject(it)) }.getOrNull() },
             headerType = q["headerType"],
             allowInsecure = q["allowInsecure"] == "1" || q["insecure"] == "1",
             pinnedCertSha256 = q["pcs"],

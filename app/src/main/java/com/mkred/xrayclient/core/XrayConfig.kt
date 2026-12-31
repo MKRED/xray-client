@@ -329,6 +329,7 @@ object XrayConfig {
         }
         put("network", network)
         put("security", p.security)
+        p.tcpMaxSeg?.let { put("sockopt", JSONObject().put("tcpMaxSeg", it)) }
 
         when (p.security) {
             "tls" -> put("tlsSettings", JSONObject().apply {
@@ -374,6 +375,7 @@ object XrayConfig {
                 put("path", p.path ?: "/")
                 p.host?.let { put("host", it) }
                 put("mode", p.mode ?: "auto")
+                p.xhttpExtra?.let { put("extra", JSONObject(it)) }
             })
             "tcp", "raw" -> if (p.headerType == "http") {
                 put("rawSettings", JSONObject().put("header", JSONObject().apply {

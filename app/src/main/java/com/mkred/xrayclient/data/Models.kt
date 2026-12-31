@@ -115,6 +115,8 @@ data class Profile(
     val serviceName: String? = null,
     val mode: String? = null,
     val headerType: String? = null,
+    val tcpMaxSeg: Int? = null,
+    val xhttpExtra: String? = null,
     /**
      * В ссылке есть allowInsecure=1 / insecure=1. В ядро не передаётся:
      * Xray убрал этот параметр и отказывается запускаться с ним.
